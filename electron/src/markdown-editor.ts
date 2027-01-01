@@ -1,4 +1,4 @@
-import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction, type Text } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction, type ChangeDesc, type Text, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { IMAGE_REF, imageElement, imageHashes } from './image-refs';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
@@ -260,8 +260,22 @@ const images = StateField.define<DecorationSet>({
 const EMPTY_ITEM = /^[ \t]*[-*+](?:[ \t]+\[[ xX]\])?[ \t]*$/;
 // A range an image replaces; `item` when the paste was made in an empty list item ending at `to`.
 type Range = { from: number; to: number; item?: boolean };
+/** A document that can change: the editor, or a text taken out of it. */
+type Doc = { readonly state: EditorState; dispatch(spec: TransactionSpec): void };
+/** A text taken out of the editor. It still gets its pictures, until `settled`; `lostImage` is as in the editor. */
+export type TakenText = { readonly text: string; readonly lostImage: number; readonly settled: Promise<unknown> };
+/** Keeps the ranges that wait for an image in place while the text around them changes. */
+function moveTargets(targets: Iterable<Range>, changes: ChangeDesc): void {
+  for (const target of targets) {
+    let replaced = false;
+    changes.iterChangedRanges((from, to) => { if (from < target.to && to > target.from) replaced = true; });
+    // Text typed over a pending paste's selection stays; the image then goes after it.
+    target.from = changes.mapPos(replaced ? target.to : target.from, 1);
+    target.to = replaced ? target.from : Math.max(target.from, changes.mapPos(target.to, -1));
+  }
+}
 /** Inserts an image reference on its own line in place of a range; returns the range the next image replaces. */
-function insertImage(view: EditorView, ref: string, { from, to, item }: Range): Range {
+function insertImage(view: Doc, ref: string, { from, to, item }: Range): Range {
   const { state } = view, main = state.selection.main, start = state.doc.lineAt(to).from, marker = state.sliceDoc(start, to);
   // An empty list item gives its line to the image and continues below it, before anything typed since.
   if (item && EMPTY_ITEM.test(marker)) {
@@ -298,7 +312,9 @@ export class MarkdownEditor {
   // Pastes still being stored, and the ranges they will replace (mapped through later edits).
   private pasting = new Set<Promise<void>>();
   private targets = new Set<Range>();
-  // Images that could not be stored, by type and size, with the number of that failure.
+  // Ranges that went with a text taken out.
+  private taken = new Map<Range, Doc & { lost: Map<string, number> }>();
+  // Images that could not be stored, by type and size, with the number of that failure. A text taken out takes its own along.
   private lost = new Map<string, number>();
   private losses = 0;
   /** The number of the last failure to store an image; 0 once each one was pasted again or the text was cleared. */
@@ -323,10 +339,12 @@ export class MarkdownEditor {
       const work: Promise<void> = (async () => {
         for (const [index, pending] of stored.entries()) {
           const ref = await pending, file = `${files[index].type}:${files[index].size}`;
-          if (ref) this.lost.delete(file); else this.lost.set(file, ++this.losses);
-          if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
+          const taken = this.taken.get(target), lost = taken?.lost ?? this.lost;
+          if (ref) lost.delete(file); else lost.set(file, ++this.losses);
+          if (taken) { if (ref) Object.assign(target, insertImage(taken, ref, target)); }
+          else if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
         }
-      })().finally(() => { this.targets.delete(target); this.pasting.delete(work); });
+      })().finally(() => { this.targets.delete(target); this.taken.delete(target); this.pasting.delete(work); });
       this.pasting.add(work);
       return true;
     };
@@ -372,13 +390,7 @@ export class MarkdownEditor {
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
         if (!update.state.doc.length) this.lost.clear();
-        // Text typed over a pending paste's selection stays; the image then goes after it.
-        for (const target of this.targets) {
-          let replaced = false;
-          update.changes.iterChangedRanges((from, to) => { if (from < target.to && to > target.from) replaced = true; });
-          target.from = update.changes.mapPos(replaced ? target.to : target.from, 1);
-          target.to = replaced ? target.from : Math.max(target.from, update.changes.mapPos(target.to, -1));
-        }
+        moveTargets(this.targets, update.changes);
         for (const hash of imageHashes(update.state.doc.toString())) this.images.add(hash);
         if (!this.settingText) changed();
       }),
@@ -386,6 +398,15 @@ export class MarkdownEditor {
   }
   get dom(): HTMLElement { return this.view.contentDOM; }
   get value(): string { return this.view.state.doc.toString(); }
+  /** Takes the text for a new task. Pictures still being stored go into it, not into what is typed next. */
+  take(): TakenText {
+    const targets = [...this.targets]; let state = this.view.state;
+    const doc = { lost: this.lost, get state() { return state; }, dispatch: (spec: TransactionSpec) => { const tr = state.update(spec); state = tr.state; moveTargets(targets, tr.changes); } };
+    this.lost = new Map();
+    for (const target of targets) { this.taken.set(target, doc); this.targets.delete(target); }
+    // Those of earlier texts are in there too, and are waited for anyway.
+    return { get text() { return state.doc.toString(); }, get lostImage() { return Math.max(0, ...doc.lost.values()); }, settled: Promise.allSettled([...this.pasting]) };
+  }
   /** Resolves once pasted images have been stored and inserted (or failed). */
   async imagesSettled(): Promise<void> { while (this.pasting.size) await Promise.allSettled([...this.pasting]); }
   /** Images shown since the last release, including ones deleted from the text. */
@@ -418,7 +439,7 @@ export class MarkdownEditor {
     if (completionStatus(this.view.state) === 'active') startCompletion(this.view);
   }
   /** Whether pasted images are still being stored. */
-  get imagesPending(): boolean { return this.pasting.size > 0; }
+  get imagesPending(): boolean { return this.targets.size > 0; }
   /** Puts text above the document; the caret and pending image pastes keep their places in it. */
   prepend(text: string): void {
     const { anchor, head } = this.view.state.selection.main;
@@ -436,4 +457,3 @@ export class MarkdownEditor {
   destroy(): void { this.destroyed = true; this.view.destroy(); }
 }
 
-export function compactTitle(text: string): string { return (text.split('\n')[0] ?? '').replace(/^ {0,3}#{1,6}[ \t]+/, '').replace(IMAGE_REF, '[image]'); }

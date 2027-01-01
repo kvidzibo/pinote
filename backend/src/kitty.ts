@@ -14,7 +14,9 @@ const macos = () => process.platform === 'darwin';
 // Kitty resolves relative `listen_on unix:` paths in its temporary directory.
 const temporary = () => (checkedEnv('TMPDIR') || '/tmp').replace(/(.)\/+$/, '$1');
 // A launch request may have reached Kitty, so a tab or window can exist.
-export class UncertainLaunch extends Error {}
+// `reason`: what Kitty said, for a message that names the task.
+export class UncertainLaunch extends Error { readonly reason: string; constructor(message: string, reason = '') { super(message); this.reason = reason; } }
+class RemoteError extends NoteError { readonly reason: string; constructor(address: string, reason: string) { super(`Kitty remote control failed at ${address}: ${reason}`); this.reason = reason.replace(/^Error: /, ''); } }
 // Keep diagnostics printable and well below Electron's 16 KiB error-message limit.
 const shown = (text: string, limit = 300) => {
   const characters = Array.from(text.replace(/[\p{Cc}\p{Cf}]/gu, ''));
@@ -28,7 +30,7 @@ function reason(error: any): string {
 export async function remote(kitty: string, address: string, ...args: string[]): Promise<string> {
   checkCancelled();
   try { return strip((await exec(kitty, ['@', '--to', address, ...args], { timeout: 5000, maxBuffer: Infinity })).stdout); }
-  catch (error) { throw new NoteError(`Kitty remote control failed at ${shown(address)}: ${reason(error)}`); }
+  catch (error) { throw new RemoteError(shown(address), reason(error)); }
 }
 const x11Display = () => checkedEnv('DISPLAY')?.replace(/\.0$/, '');
 export function kittyAddressEnv(): { explicit?: string; display?: string } {
@@ -293,7 +295,7 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
     let window: string;
     try { window = await remote(kitty, target, ...action, ...place,
       `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
-    catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+    catch (error) { throw error instanceof RemoteError ? new UncertainLaunch(error.message, error.reason) : error; }
     if (background) {
       if (!/^[1-9]\d*$/.test(window)) throw new UncertainLaunch('Kitty did not confirm the new pane.');
       return;
@@ -329,8 +331,8 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   if (failed) throw new NoteError(`Cannot start ${shown(kitty)}: ${shown(failed.code ?? failed.message)}`);
   // A command that succeeded has closed its window; a failed one keeps it open.
   if (child.exitCode === 0) return;
-  if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`);
-  throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`);
+  if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`, `it exited (${child.exitCode ?? child.signalCode})`);
+  throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`, 'no response within 5 s');
 }
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

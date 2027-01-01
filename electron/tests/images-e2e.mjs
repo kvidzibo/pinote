@@ -216,7 +216,8 @@ try {
   assert.equal(withText('Lost before Enter').length, 0);
   await page.keyboard.press('Backspace'); await thumbnail.waitFor({ state:'detached' });
   await failPaste(); await failNow(); await page.locator('#notice').getByText(/This image cannot be stored/).waitFor();
-  await copy(); await page.keyboard.press('Control+V'); await thumbnail.waitFor(); await page.keyboard.press('Enter');
+  // Enter need not wait until it is stored.
+  await copy(); await page.keyboard.press('Control+V'); await page.keyboard.press('Enter');
   await until(() => withText('Lost before Enter').length === 1, 'The picture pasted again goes with the task');
   assert.match(withText('Lost before Enter')[0].text, /pinote:sha256-/);
   // An image pasted into an empty bullet takes its line; the bullet continues below.

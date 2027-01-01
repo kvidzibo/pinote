@@ -1,0 +1,19 @@
+/** What the build cannot read from the code about a setting, by its id: its tab and name, as in `kitty/Watcher alerts`.
+ * New settings and new choices of a button group need no entry. */
+export const SETTING_NOTES: Record<string, {
+  /** One line that says what changed. Another line marks the setting again. */
+  changed?: string;
+  /** Its id before it was renamed or moved, which keeps it from showing as new. */
+  was?: string;
+  /** Came with the version that started to mark settings, so users of an older one have not seen it. */
+  first?: true;
+}> = {
+  'kitty/Accept closes Pi': { first: true },
+  'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
+  'kitty/Reason length': { first: true },
+  'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen.' },
+  'kitty/Send agent back': { first: true },
+  'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
+  'window/Sort tasks': { changed: 'In-progress tasks now have their own order.' },
+  'window/Usage limit shows': { changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
+};

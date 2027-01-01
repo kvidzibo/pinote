@@ -521,7 +521,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
     const result = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(result.ok, true);
     assert.equal(tabName(), expected); assert.deepEqual(store(s => s.get(id)), note);
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, revision: 'old' } }, paths)).error.code, 'conflict');
-    process.env.TEST_KITTY_FAIL = 'launch'; const failed = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(failed.error.code, 'unknown'); assert.match(failed.error.message, /uncertain \(Kitty remote control failed at unix:@explicit: Error: simulated failure\)\. Check the tab/); delete process.env.TEST_KITTY_FAIL;
+    process.env.TEST_KITTY_FAIL = 'launch'; const failed = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(failed.error.code, 'unknown'); assert.match(failed.error.message, /uncertain \(Kitty remote control failed at unix:@explicit: Error: simulated failure\)\. Check the tab/); assert.equal(failed.error.reason, 'simulated failure'); delete process.env.TEST_KITTY_FAIL;
   }
   // A configured tab name: {title} is uncut, {title:N} keeps N characters, other braces stay literal.
   const long = add('# ' + 'y'.repeat(40) + '\nbody', { tag: 'os' }), longNote = store(s => s.get(long));

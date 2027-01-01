@@ -26,7 +26,7 @@ for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELE
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project);
 // Kitty only records what it was asked to do.
-await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
+await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch')&&require('node:fs').existsSync(process.env.TEST_KITTY_LOG+'.refuse')){process.stderr.write('Error: launch failed\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
 await writeFile(env.TEST_KITTY_LS,'[]');
 await writeFile(join(bin,'pi'),`#!/bin/sh
 if [ "$1" = "--mode" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
@@ -405,6 +405,10 @@ try {
     await page.locator('#notice').getByText(`conflict: Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   }
+  // A resume Kitty does not confirm locks Pinote, with the name of its task.
+  const { id: resumed } = note('agent','get',String(other.id)); await writeFile(kittyLog + '.refuse','');
+  await selectTaskAction(page,resumed,'Resume in Kitty…');
+  await page.locator('#notice').getByText(`#${resumed} “Resume me” in work may not have started. Kitty did not confirm its tab: launch failed. Look for the tab before you start it again.`,{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Sessions e2e passed; screenshots in ${root}` : 'Sessions e2e passed'); passed = true;
 } catch (error) {

@@ -1,15 +1,16 @@
-import { MarkdownEditor, compactTitle } from './markdown-editor';
+import { MarkdownEditor } from './markdown-editor';
 import { addPerf, sendPerf, timeDraw, watchPage } from './perf-page';
 import { base64, convertImage } from './image-convert';
-import { imageHashes, imageRef } from './image-refs';
+import { compactTitle, imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { freshSettings, markSetting, settingInSight, type FreshSetting, type ListedSetting, type SettingPlace } from './new-settings';
 import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -29,6 +30,8 @@ import type { ReasonLength } from '../../backend/src/judge.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 import { watcherPullRequests } from '../../pi/pull-requests.js';
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -55,8 +58,6 @@ let agentFilter = 'all', assignNext = false;
 let nextAction: NextActionId | undefined;
 /** Judge or the cat set to Next only. Like the next action, one add uses them up and a restart forgets them. */
 let judgeNext = false, startNext = false;
-/** How often each was set to Next only: tells a choice made again during an add from the one that add uses up. */
-const nextPicks = { preset: 0, judge: 0, start: 0 };
 type Step = 'off' | 'next' | 'on';
 /** What a click on Judge, the cat or a preset changes it to. */
 const afterStep = { off: 'next', next: 'on', on: 'off' } as const;
@@ -226,7 +227,9 @@ function report(message: string, kind: NoticeKind = 'warning'): void {
       const unlock = labelled(button('done', 'I checked, unlock Pinote', async () => {
         if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; showLock(); notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
       }), 'I checked, unlock Pinote');
-      unlock.classList.add('unlock'); notice.append(unlock);
+      const actions = el('div', undefined, 'notice-actions'), id = unconfirmedTask(state.warning);
+      if (id) actions.append(labelled(button(actionChoices.focus.icon, 'Go to Kitty tab', () => focusKitty(id)), 'Go to Kitty tab'));
+      actions.append(unlock); notice.append(actions);
     }
   } else notice.append(button('close', 'Dismiss notice', dismissNotice));
   fitWindow();
@@ -637,24 +640,27 @@ function setComposerDraft(text: string): void {
   fitWindow(); saveSoon();
 }
 /** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
-let pendingAdds: { text: string; assign: boolean; action?: NextActionId; judge: boolean; starts: boolean; launches: TaskLaunch[]; failed?: boolean }[] = [];
-let restoredDrafts = 0;
-function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(untouchedDraft(draft) ? [] : [draft])].join('\n\n'); }
-const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
+let pendingAdds: { readonly text: string; assign: boolean; action?: NextActionId; judge: boolean; starts: boolean; launches: TaskLaunch[]; failed?: boolean }[] = [];
+/** The end of the wait of each add for its pictures, so tasks keep their order. */
+let addTurn: Promise<unknown> = Promise.resolve();
+/** A text can be blank while its picture is stored, or once that failed. */
+const joinDrafts = (texts: string[]) => texts.filter(text => !untouchedDraft(text)).join('\n\n');
+const savedDraft = () => pendingAdds.length ? joinDrafts([...pendingAdds.map(add => add.text), state.draft]) : state.draft;
 const untouchedDraft = (text: string) => !text || text === newComposerDraft();
 /** Nothing to add: no text, or only the `#` a new Markdown draft starts with. */
 function blankDraft(text: string): boolean { return !text.trim() || (state.composerStartAsMarkdown === true && /^#\s*$/.test(text)); }
 /** Once no add is under way, puts the texts that were not added back into the composer, in order and above anything typed since. */
 function restoreDrafts(): void {
   if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
-  const text = pendingAdds.map(add => add.text).join('\n\n');
+  const text = joinDrafts(pendingAdds.map(add => add.text));
   // A toolbar without the switch never assigns.
   assignNext ||= toolbar.contains(assignControl) && pendingAdds.some(add => add.assign);
   // What was turned on since stays on.
   nextAction ??= pendingAdds.find(add => add.action && add.action !== state.pinnedPreset)?.action;
   judgeNext ||= !state.launchJudge && pendingAdds.some(add => add.judge);
   startNext ||= !state.enterStarts && pendingAdds.some(add => add.starts);
-  pendingAdds = []; restoredDrafts++;
+  pendingAdds = [];
+  if (!text) { saveSoon(); return; }
   if (untouchedDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
   composerEditor.prepend(`${text}\n\n`);
   state.draft = composerEditor.value; fitWindow(); saveSoon();
@@ -666,25 +672,19 @@ function rememberCommands(before: string, after: string): void {
 }
 /** The last lost image the user has been told about. */
 let toldLostImage = 0;
+const LOST_IMAGE = 'Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.';
 /** Adds the draft as a task, one per picked tag; then runs Start in Kitty on each while Enter starts tasks. */
 async function addTask(): Promise<void> {
-  // A paste still being stored belongs to this task.
-  const restored = restoredDrafts, told = toldLostImage;
-  // The launch choices are the ones shown when Enter was pressed. A click during the wait is for the task after it.
-  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset(), picks = { ...nextPicks };
-  await composerEditor.imagesSettled();
-  // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
-  if (restored !== restoredDrafts) return;
-  // The tags or assignment can change during that wait.
-  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
-  if (blankDraft(composerEditor.value) || readonly || closing) return;
-  // Pressed again after this notice, Enter adds the text alone.
-  const lost = composerEditor.lostImage;
-  if (lost > told) { toldLostImage = lost; report('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.'); return; }
+  // Everything is taken when Enter is pressed. What is typed or picked while a pasted picture is still being stored is for the task after it.
+  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset();
+  if (blankDraft(composerEditor.value) && !composerEditor.imagesPending || readonly || closing) return;
+  // Pressed again after this notice, Enter adds the text alone. A picture still being stored may be the lost one, pasted again.
+  const told = toldLostImage, lostImage = (lost: number) => { if (lost <= told) return false; toldLostImage = Math.max(toldLostImage, lost); report(LOST_IMAGE); return true; };
+  if (!composerEditor.imagesPending && lostImage(composerEditor.lostImage)) return;
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
-  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
+  const picked = creationTags(), tags = newTaskTags(), assign = assignNext;
   // An assigned task pauses the preset.
   const used = assign ? undefined : chosen, own = nextOptions(used, judge);
   const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
@@ -698,17 +698,23 @@ async function addTask(): Promise<void> {
     if (!launchFits({ ...state, taskLaunch: reserved })) return;
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  const pending: typeof pendingAdds[number] = { text, assign, action, judge, starts, launches };
-  adding++; pendingAdds.push(pending); assignNext = false;
-  if (nextPicks.judge === picks.judge) judgeNext = false; if (nextPicks.start === picks.start) startNext = false; if (nextPicks.preset === picks.preset) nextAction = undefined;
+  const taken = composerEditor.take(), pending: typeof pendingAdds[number] = { get text() { return taken.text; }, assign, action, judge, starts, launches };
+  pendingAdds.push(pending); assignNext = judgeNext = startNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
+  // Its pictures go into the text taken. Until they have, the toolbar is for the next task.
+  await (addTurn = Promise.all([addTurn, taken.settled]).then(() => {}));
+  const text = taken.text; adding++; renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
   const added: Task[] = [], failures: string[] = [];
   let current: number[] = [];
   try {
-    try { result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) }); }
-    finally {
+    try {
+      // Not added, the text goes back above anything typed since.
+      if (lostImage(taken.lostImage)) return;
+      if (blankDraft(text) || readonly || closing) return;
+      result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) });
+    } finally {
       if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
       else pending.failed = true;
       restoreDrafts();
@@ -752,8 +758,8 @@ async function addTask(): Promise<void> {
     endStart(task.id);
     // Copies share a title, so one notice names each that did not start.
     if (ran || picked.length < 2) continue;
-    // An unknown outcome locks Pinote with a warning, which the final notice keeps.
-    if (readonly && !locked) { failures.push(`Task ${task.id} was added and may have started in Kitty. Check its tab first.`); continue; }
+    // An unknown outcome locks Pinote with a warning that names the task, which the final notice keeps.
+    if (readonly && !locked) continue;
     const shown = notice.querySelector('span');
     failures.push(`Task ${task.id} was added but not started in Kitty${shown && shown !== prior ? `: ${shown.textContent}` : '.'}`);
   }
@@ -956,7 +962,15 @@ function settingSection(title: string, ...content: HTMLElement[]): HTMLElement {
   section.append(el('h3', title, 'settings-heading'), ...content); return section;
 }
 let settingIds = 0;
-/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name, `mark` puts a dot on those holding a wrong value. */
+/** Names a tab of Settings after what it holds: a problem, and settings the user has not seen. */
+function nameTab(tab: HTMLButtonElement, name: string, problem: string, fresh: number): void {
+  const title = [name, problem, fresh && `${fresh} new or changed`].filter(Boolean).join(', ');
+  if (tab.title === title && tab.getAttribute('aria-label') === title) return;
+  tab.title = title; tab.setAttribute('aria-label', title);
+  tab.querySelector('.check-count')?.remove(); if (fresh) tab.append(uncheckedPill(fresh));
+}
+/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name, `mark` puts a dot on those holding a wrong value,
+ * `count` shows how many settings of each are not seen. */
 function sectionTabs(title: string, name: string, icons: IconSource[], sections: HTMLElement[], opened: (section: string) => void) {
   const bar = el('div', undefined, 'section-tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', title);
   const names = sections.map(section => section.getAttribute('aria-label')!);
@@ -977,11 +991,12 @@ function sectionTabs(title: string, name: string, icons: IconSource[], sections:
     });
     bar.append(tab); return tab;
   });
-  const mark = (wrong: HTMLElement[]) => tabs.forEach((tab, index) => {
+  let wrong: HTMLElement[] = [], fresh = (_section: string) => 0;
+  const label = () => tabs.forEach((tab, index) => {
     const marked = wrong.some(control => sections[index].contains(control));
-    tab.classList.toggle('wrong', marked); tab.title = marked ? `${names[index]}, wrong value` : names[index]; tab.setAttribute('aria-label', tab.title);
+    tab.classList.toggle('wrong', marked); nameTab(tab, names[index], marked ? 'wrong value' : '', fresh(names[index]));
   });
-  return { bar, show, mark };
+  return { bar, show, mark: (controls: HTMLElement[]) => { wrong = controls; label(); }, count: (unseen: typeof fresh) => { fresh = unseen; label(); } };
 }
 /** The label names `control`; text after it is a hint. */
 function settingRow(label: string, control: HTMLElement, ...rest: (HTMLElement | string)[]): HTMLElement {
@@ -1144,7 +1159,7 @@ const startBlocked = () => {
 const canToggleStarts = () => !readonly && !adding && !closing && !startBlocked();
 function setStarts(step: Step): void {
   if (!canToggleStarts()) return;
-  startNext = step === 'next'; if (startNext) nextPicks.start++;
+  startNext = step === 'next';
   if (step !== 'next' && !!state.enterStarts !== (step === 'on')) { state.enterStarts = step === 'on'; saveSoon(); refreshEnterSwitch?.(); }
   renderToolbar();
 }
@@ -1248,7 +1263,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   settings: { icon: 'settings', label: 'Settings', node: button('settings', 'Settings', () => openSettings()) },
   later: { icon: laterIcon, label: 'Later', node: button(laterIcon, 'Later', () => auxiliary('later')) },
   scheduled: { icon: 'schedule', label: 'Scheduled reminders', node: button('schedule', 'Scheduled reminders', () => auxiliary('scheduled')) },
-  archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => auxiliary('archive')) },
+  archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => searchArchive()) },
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
   commands: { icon: historyIcon, label: 'Command history', node: button(historyIcon, 'Command history', () => commandHistory()) },
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
@@ -1300,7 +1315,7 @@ const presetById = (id?: NextActionId) => id && state.toolbar?.next?.find(action
 function cyclePreset(id: NextActionId): void {
   if (readonly || assignNext || closing) return;
   const step = afterStep[presetStep(id)];
-  if (step === 'next') { nextAction = id; nextPicks.preset++; }
+  if (step === 'next') nextAction = id;
   else {
     if (step === 'on') { nextAction = undefined; state.pinnedPreset = id; } else delete state.pinnedPreset;
     saveSoon();
@@ -1586,7 +1601,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     // The link may have stopped by itself while the menu was open.
     case 'phoneOn': case 'phoneOff': await switchPhone(action === 'phoneOn'); break;
     case 'later': auxiliary('later'); break;
-    case 'archive': auxiliary('archive'); break;
+    case 'archive': void searchArchive(); break;
     case 'commands': commandHistory(); break;
     case 'judgeLog': await judgeLog(); break;
     case 'usage': usage.open(); break;
@@ -1608,7 +1623,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // `retry` shows Try again for a load that failed, until it is called without one.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
-  go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void;
+  go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void; count?: (unseen: (section: string) => number) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement, reload?: () => Promise<void>) => void;
   stale: (value: boolean) => void; retry: (load?: () => Promise<void>) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
@@ -1684,11 +1699,42 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
   const label = (index: number) => {
     const [id, text] = settingsTabs[index], dirty = unsaved.has(id);
     tabs[index].classList.toggle('unsaved', dirty);
-    tabs[index].title = dirty ? `${text}, unsaved changes` : text; tabs[index].setAttribute('aria-label', tabs[index].title);
+    nameTab(tabs[index], text, dirty ? 'unsaved changes' : '', unseenIn(id));
   };
+  // New and changed settings keep their mark until Settings closes. The tabs count those not seen yet.
+  const fresh = state.seenSettings ? freshSettings(SETTINGS_LIST, state.seenSettings) : [], unseen = new Set(fresh), places = new Map<FreshSetting, SettingPlace>(), since = new Map<FreshSetting, number>();
+  // Until a tab is built, all its settings count.
+  const unseenIn = (tab: SettingsTab, section?: string) => fresh.filter(entry => { const place = places.get(entry); return unseen.has(entry) && entry.tab === tab && (place?.counts ?? true) && (!section || place?.section === section); }).length;
+  const saw = (entries: FreshSetting[], shown: boolean) => {
+    if (!entries.length) return;
+    for (const entry of entries) { unseen.delete(entry); since.delete(entry); }
+    state.seenSettings = [...state.seenSettings!, ...entries.flatMap(({ seen }) => seen)]; saveSoon(); void api.logSettings(entries.map(({ id }) => id), shown).catch(() => undefined);
+    if (!unseen.size) clearInterval(looking);
+  };
+  const countUnseen = () => settingsTabs.forEach(([id], index) => { label(index); panes.get(id)?.count?.(section => unseenIn(id, section)); });
+  const markFresh = () => {
+    for (const entry of fresh) if (panes.has(entry.tab)) places.set(entry, markSetting(panels[settingsTabs.findIndex(([id]) => id === entry.tab)], entry));
+    countUnseen();
+  };
+  // Lists draw their rows again, and a choice can show or hide settings.
+  const redrawn = new MutationObserver(markFresh);
+  // Seen after a second in sight, without a break.
+  const looking = fresh.length ? setInterval(() => {
+    const now = performance.now(), focused = document.hasFocus(), done: FreshSetting[] = [];
+    for (const entry of unseen) {
+      const row = places.get(entry)?.row;
+      if (!focused || !row || !settingInSight(row)) since.delete(entry);
+      else if (!since.has(entry)) since.set(entry, now);
+      else if (now - since.get(entry)! >= 1000) done.push(entry);
+    }
+    if (done.length) { saw(done, true); countUnseen(); }
+  }, 250) : undefined;
+  // A break can be too short for the timer to notice.
+  const restart = (event: Event) => { if (event.type === 'blur' || (event.target as Element).closest('[role="tab"]')) since.clear(); };
+  window.addEventListener('blur', restart); for (const type of ['click', 'keydown']) page.panel.addEventListener(type, restart, { capture: true });
   function select(id: SettingsTab): void {
     const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
-    let pane = panes.get(chosen), built = () => {}; const fresh = !pane;
+    let pane = panes.get(chosen), built = () => {}; const first = !pane;
     if (!pane) {
       let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, again: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined, noted = '', failed = false;
@@ -1771,14 +1817,17 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
           if (!saving.size) delete page.panel.dataset.saving;
         },
         dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); status(); } };
-      panes.set(chosen, pane); built = () => { panels[index].append(foot); show(); };
+      panes.set(chosen, pane); built = () => {
+        panels[index].append(foot); show();
+        if (fresh.some(entry => entry.tab === chosen)) { markFresh(); redrawn.observe(panels[index], { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
+      };
     }
     current = chosen;
     tabs.forEach((b, at) => { b.setAttribute('aria-selected', String(at === index)); b.tabIndex = at === index ? 0 : -1; });
     panels.forEach((panel, at) => { panel.hidden = at !== index; });
     // Builders measure their content, so a pane is shown before it is built.
-    const opening = fresh && chosen === tab;
-    if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
+    const opening = first && chosen === tab;
+    if (first) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
     if (!(opening && (create || item === JUDGE_MODEL || item && isNextAction(item)) && panels[index].contains(document.activeElement))) tabs[index].focus();
     reveal();
@@ -1797,7 +1846,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    observer.disconnect(); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); window.removeEventListener('blur', restart); saw([...unseen].filter(entry => places.get(entry)?.counts === false), false); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {
@@ -2203,8 +2252,8 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
-  const { bar: sectionBar, show, mark } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
-  modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
+  const { bar: sectionBar, show, mark, count } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  modal.panel.append(sectionBar, ...sections); modal.show = show; modal.count = count; show(piSection);
   let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -2450,7 +2499,7 @@ function configureWindow(modal: Pane): void {
       settingRow('Pinned tasks', places.box, placeHint),
       settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
       settingRow('Usage limit', strips.box, stripHint),
-      settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, active agents and models count these last minutes, also on the Usage page. Models, then agents, are left out where they do not fit.')),
+      settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, models and the agents\' shares count these last minutes, also on the Usage page. Active agents are those not idle now. Models, then agents, are left out where they do not fit.')),
     settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
@@ -2867,7 +2916,7 @@ function turnOf(task: Task | ChainFinished): Turn | undefined {
   return status === 'working' ? { working: true, since: run?.started ?? changed } : { working: false, since: run?.finished ?? active?.questions?.[task.id] ?? active?.taskRuns?.[task.id]?.finished ?? changed };
 }
 function runBadge(task: Task, run: Turn, style: TaskRowStyle, sample = false): HTMLElement {
-  const badge = button(null, '', () => sample ? undefined : focusKitty(task));
+  const badge = button(null, '', () => sample ? undefined : focusKitty(task.id));
   badge.classList.add('agent-status', 'run-state', run.working ? 'working' : run.checks ? 'checks' : 'needs_input'); badge.classList.toggle('text-only', style === 'text');
   if (style !== 'icon') badge.append(el('span', run.working ? 'Working · ' : run.checks ? 'CI running' : 'Your turn · ', `run-words${run.working && style === 'both' ? ' spare' : ''}`), el('span', undefined, 'run-time'));
   drawRunTime(badge, task, run); return badge;
@@ -2906,8 +2955,8 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     if (live && !unavailable(task, 'focus')) {
       node.title = style === 'text' ? 'Go to Kitty tab' : `#${number}: Go to Kitty tab`; node.tabIndex = 0;
       node.setAttribute('role', 'button'); node.setAttribute('aria-label', `Task ${task.id}: Go to Kitty tab`);
-      node.addEventListener('click', () => void focusKitty(task));
-      node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void focusKitty(task); } });
+      node.addEventListener('click', () => void focusKitty(task.id));
+      node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void focusKitty(task.id); } });
     }
     return node;
   }
@@ -3724,7 +3773,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   };
   const editText = button(actionChoices.edit.icon, 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
   const copyNote = button(actionChoices.copy.icon, 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
-  const toPi = button(actionChoices.focus.icon, actionChoices.focus.label, () => { const task = current(); if (task) return focusKitty(task); }); toPi.hidden = true;
+  const toPi = button(actionChoices.focus.icon, actionChoices.focus.label, () => { const task = current(); if (task) return focusKitty(task.id); }); toPi.hidden = true;
   tools.append(toPi, copyNote, editText, size);
   const tagSlot = el('span', undefined, 'tag-slot'), judgeSlot = el('span', undefined, 'judge-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
@@ -3841,7 +3890,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const plan = !judged && judgePlan(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion(), managerShown()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     if (key !== rendered) {
@@ -4017,6 +4066,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     focus: () => { if (action !== 'reply' || readonly) return false; text.focus({ preventScroll: true }); return true; } };
 }
 
+/** Whether the toolbar has anything of the queue manager: it is in use. */
+const managerShown = () => { const { hidden } = normalizeToolbar(state.toolbar); return !hidden.includes('assign') || !hidden.includes('manager'); };
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
   const managed = agentStatus(task);
   const status = managed ? agentBadge(task, false) : el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
@@ -4037,10 +4088,13 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     }
   } else {
     if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
-    add(actionChoices.delegate.icon, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
+    // Without the manager in the toolbar, only a task it already has keeps its button here.
+    if (task.agent_status || managerShown()) add(actionChoices.delegate.icon, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
     if (!task.agent_status) {
-      const next = isProgress(task) ? 'done' : 'start';
-      add(actionChoices[next].icon, actionChoices[next].label, () => transition(task, next)).classList.add('primary');
+      // Does what the first start button of its row does.
+      const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
+      const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
+      add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary');
     }
     if (task.agent_status === 'needs_input') addSend('Send reply');
     if (task.agent_status === 'working') add(actionIcons.reset, 'Reset to Assigned', () => requeue(task));
@@ -4169,7 +4223,10 @@ async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
   try { result = await submit(true, () => api.startChain(ready.map(task => task.id))); await refreshAfterWrite(); }
   finally { startingChains.delete(chain.id); renderTasks(); }
   if (!result) return;
-  const { started, failed, problem } = result;
+  const { started, failed } = result;
+  // The lock already says what may not have started.
+  const problem = result.problem === state.warning ? undefined : result.problem;
+  if (result.problem && !problem && !started.length && !failed.length) return;
   const text = [...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
     ...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
     ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n');
@@ -4340,9 +4397,11 @@ function drawTasks(): void {
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
-    const searched = findQuery && current.some(t => listed(t) && !found(t));
-    const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
-    if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
+    // A match can still be hidden by the filter.
+    const searched = findQuery && !current.some(t => found(t) && !listed(t));
+    const empty = el('div', searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
+    if (findQuery) empty.append(labelled(button('remove', 'Search the archive', searchArchive), 'Search the archive'),
+      labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
     ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', keptRows.length + ordinaryRows.length > 0);
@@ -4820,6 +4879,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi) selectState(place); }, [rowItemsIcon, 'remove', 'all']);
   const tabLine = el('div', undefined, 'section-tabs'); tabLine.append(...placeTabs);
   tabLine.setAttribute('role', 'tablist'); tabLine.setAttribute('aria-label', 'Action settings');
+  modal.count = unseen => placeTabs.forEach((tab, index) => nameTab(tab, viewLabels[places[index]], '', unseen(viewLabels[places[index]])));
   // The rows choose what an edit reaches: every state, or the one picked. A narrow or low window has only their tabs,
   // and one row in the panel. The rows hold controls, so the tab list owns the tabs without being around the rows.
   const stateTabs = tabButtons(views, selectState);
@@ -4845,6 +4905,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const rowHeading = el('p', undefined, 'settings-heading'), wideHeading = previewHeading('Task row', ' Actions that don’t fit move to the menu.');
   const single = el('div', undefined, 'task-layout'), multiple = el('div', undefined, 'bulk-preview');
   const archiveBox = el('div', undefined, 'archive-layout'); panel.append(single, multiple, archiveBox);
+  single.dataset.section = viewLabels.tasks; multiple.dataset.section = viewLabels.bulk; archiveBox.dataset.section = viewLabels.archive;
   const compactRows = el('div', undefined, 'compact-rows');
   const compare = button({ src: customIconUrl('layers') }, 'Show other states', () => { comparing = !comparing; drawPreview(); compare.focus({ preventScroll: true }); });
   compare.classList.add('compare-toggle'); compare.append(el('span'));
@@ -5485,10 +5546,10 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
-async function focusKitty(task: Task): Promise<void> {
+async function focusKitty(id: number): Promise<void> {
   if (closing) return;
-  const result = await call('focus_kitty', { id: task.id });
-  if (result && !result.found) report(`Task #${task.id} is not open in a running Pi in Kitty.`);
+  const result = await call('focus_kitty', { id });
+  if (result && !result.found) report(`Task #${id} is not open in a running Pi in Kitty.`);
 }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
@@ -5499,7 +5560,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'copy': await api.copy(task.text); break;
     case 'duplicate': if (!actionBlocked(task, action)) await duplicate(task); break;
     case 'resume': await resumeSession(task); break;
-    case 'focus': await focusKitty(task); break;
+    case 'focus': await focusKitty(task.id); break;
     // A closed editor may still be saving the options picked there.
     case 'launch': await closedEdits.get(task.id); launchMenu([task]); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
@@ -5611,10 +5672,11 @@ async function resumeAll(): Promise<void> {
   try {
     for (const { task: { id }, session } of closedSessions()) {
       if (closing) return;
+      if (readonly) break; // The lock names the one that may not have started.
       const task = closedSessions().find(entry => entry.session === session)?.task;
       if (!task) { failures.push(`#${id}: its session no longer shows as closed`); continue; }
       const failure = await launchSession(task, session).catch(message);
-      if (failure) failures.push(`#${task.id}: ${failure}`);
+      if (failure && !readonly) failures.push(`#${task.id}: ${failure}`);
     }
   } finally { resumingAll = false; renderToolbar(); }
   if (failures.length) report(`Not resumed: ${failures.join('\n')}`);
@@ -7068,7 +7130,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       if (readonly || closing) return;
       const step = afterStep[judgeStep()];
       if (step === 'on') { if (!launchFits({ ...state, launchJudge: true })) return; state.launchJudge = true; } else delete state.launchJudge;
-      judgeNext = step === 'next'; if (judgeNext) nextPicks.judge++;
+      judgeNext = step === 'next';
       renderTasks(); renderToolbar(); saveSoon(); return;
     }
     if (isSwitch) {
@@ -8836,8 +8898,10 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
   if (!show) search.focus();
   fitWindow(); draw(); void track(update());
 }
-/** `show` is a task to open and scroll to. */
-async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): Promise<void> {
+/** Opens the archive, with the word in Find while that is open. */
+function searchArchive(): Promise<void> { return auxiliary('archive', undefined, findInput.value.trim()); }
+/** `show` is a task to open and scroll to, `query` fills in the archive's search. */
+async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number, query?: string): Promise<void> {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
   const existing = layers.find(l => l.kind === kind);
@@ -8847,7 +8911,10 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (show !== undefined) await closeLayer(existing);
     else {
       existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
-      (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
+      const search = existing.panel.querySelector<HTMLInputElement>('input[type="search"]');
+      (search ?? existing.panel).focus();
+      if (search && query) { search.value = query; search.select(); search.dispatchEvent(new Event('input')); }
+      return;
     }
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
@@ -8923,6 +8990,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); say(); limit = page; list.scrollTop = 0; draw(); };
     search.addEventListener('input', () => { clearTimeout(typing); typing = window.setTimeout(find, 150); });
     range.inputs[0].checked = true; range.box.addEventListener('change', find);
+    if (query) search.value = typed = query;
     // The default is not written. A choice that cannot be saved still applies until Pinote closes.
     sorting.addEventListener('change', () => { state.archiveSort = sorting.value === 'archived' ? undefined : sorting.value as ArchiveSort; find(); void persist().catch(() => undefined); });
     older.setAttribute('role', 'status'); older.hidden = true;
@@ -8933,7 +9001,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
       if (event.key !== 'Escape' || event.isComposing || !reply?.box.contains(event.target as Node)) return;
       event.preventDefault(); event.stopPropagation(); if (!reply.text.readOnly) closeReply();
     });
-    bar.append(search, sorting, range.box, finishedFilter); modal.panel.append(bar, older, strip); search.focus();
+    bar.append(search, sorting, range.box, finishedFilter); modal.panel.append(bar, older, strip); search.focus(); search.select();
     header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
     const close = modal.close; modal.close = () => { clearTimeout(typing); readReports.clear(); close(); };

@@ -20,7 +20,8 @@ textarea { resize: none; line-height: 1.5; }
 #notice > span { grid-column: 2; padding: 5px 0; }
 #notice > span:first-of-type { grid-row: 1; }
 #notice > button { grid-row: 1; position: sticky; top: 0; margin-left: -4px; }
-#notice > .unlock { grid-area: auto / 2; position: static; justify-self: start; margin: 2px 0 4px; background: #34445c; border-color: #7096c9; }
+.notice-actions { grid-area: auto / 2; display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px; }
+.notice-actions > button:first-child { background: #34445c; border-color: #7096c9; }
 /* The lock warning is never cut off: a window too short for it scrolls. Over a dialog it keeps its limit. */
 body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 #app:has(#notice.locked:not([hidden])) { overflow-y: auto; }
@@ -337,6 +338,9 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-content > .badge:has(+ .tag-progress) { flex-shrink: 0; min-width: 39px; max-width: max(69px, 24% - 19px); }
 .badge + .tag-progress { margin: 0 3px 0 -1px; }
 .task-content > .task-title { min-width: 64px; }
+/* The title is as high as its row, so a click above or below its text opens the task too. */
+.task-row > .task-content { align-self: stretch; }
+.task-content > .task-title { align-self: stretch; align-content: center; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
 .task-field:not(.icon-only) { max-width: var(--field-limit, 32%); }
@@ -1234,6 +1238,12 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
   .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
   .section-tabs button[aria-selected="true"] { flex: 0 0 auto; }
     .section-tabs button[aria-selected="false"] span { display: none; }
+  .section-tabs button[aria-selected="false"] .check-count { display: inline-flex; position: absolute; left: min(50% + 2px, 100% - 17px); bottom: 2px; }
+}
+/* Counts of settings not seen take some 21px each. */
+@media (min-width: 910px) and (max-width: 1059px) {
+  .section-tabs:has(.check-count) { gap: 0; }
+  .section-tabs:has(.check-count) button.labelled { padding-inline: 6px; }
 }
 @media (max-width: 340px) {
   .section-tabs button.labelled { padding-inline: 3px; }
@@ -1243,8 +1253,9 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 /* These three always have room for their names. */
 .action-layout > .section-tabs { padding-top: 0; }
 .action-layout > .section-tabs button.labelled { flex: 0 0 auto; padding-inline: 10px; }
-.action-layout > .section-tabs button span { display: inline; }
-@media (max-width: 340px) { .action-layout > .section-tabs button.labelled { padding-inline: 3px; gap: 3px; font-size: 11px; } }
+.action-layout > .section-tabs button span:not(.check-count) { display: inline; }
+.action-layout > .section-tabs button .check-count { display: inline-flex; position: static; }
+@media (max-width: 340px) { .action-layout > .section-tabs button.labelled { padding-inline: 3px; gap: 3px; font-size: 11px; } .action-layout > .section-tabs button .check-count { position: absolute; left: 6px; bottom: 1px; } }
 .settings-list { margin: 0; padding-left: 18px; color: #b6bfce; font-size: 11px; line-height: 1.7; }
 /* A row: the label on the left, its control and hints on the right. Narrow windows stack them. */
 .setting-row { --label-top: 6px; display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
@@ -1275,6 +1286,7 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
   .settings-pane .setting-row .segmented label { padding-inline: 6px; font-size: 12px; }
   #settings-pane-editor .setting-row > div { display: contents; }
   #settings-pane-editor .setting-row p { grid-column: 1 / -1; margin-bottom: 8px; }
+  #settings-pane-editor .setting-row p.change-note { margin-bottom: 0; }
 }
 /* Text by title ending: one card per rule. */
 .title-rules { display: flex; flex-direction: column; gap: 8px; }
@@ -1472,6 +1484,24 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 #toolbar button:has(> .check-count) { position: relative; }
 #toolbar .check-count { position: absolute; top: -1px; right: -2px; min-width: 13px; height: 13px; padding: 0 3px; box-shadow: 0 0 0 1px #232832; }
 @media (width < 380px) { #toolbar .check-count { min-width: 12px; height: 12px; padding: 0 2px; font-size: 9px; } }
+/* Settings the user has not seen: counted on the tabs, and marked below their names, or after them where rows are stacked. */
+.settings-tabs .check-count { margin-left: auto; }
+.section-tabs .check-count { flex: none; }
+.new-mark { display: flex; width: fit-content; height: 16px; margin-top: 3px; padding: 0 6px; }
+.action-name > span.new-mark { display: flex; flex: none; margin: 0; overflow: visible; }
+.settings-pane .change-note { color: #d4e6ff; }
+span.change-note { display: block; }
+.action-setting > .change-note { grid-column: 2 / -1; margin: 0 0 4px 36px; }
+@container (max-width: 400px) {
+  .action-name:has(> .new-mark) { flex-wrap: wrap; row-gap: 2px; }
+  .action-name > :has(+ .new-mark) { flex: 1 0 calc(100% - 42px); }
+  .action-name > span.new-mark { margin-left: 36px; }
+}
+@media (max-width: 959px) { .tag-layout .new-mark { display: inline-flex; margin: 0 0 0 3px; } }
+@media (max-width: 759px) {
+  .new-mark { display: inline-flex; margin: 0 0 0 3px; }
+  .settings-tabs button .check-count { display: inline-flex; position: absolute; right: 2px; bottom: 2px; }
+}
 .finished-filter { gap: 6px; min-height: 30px; padding: 4px 8px; border-color: #4b5563; }
 .finished-filter[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .checked-strip { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 4px 4px 4px 9px; border: 1px solid #4b5563; border-radius: 4px; background: #2b313c; }

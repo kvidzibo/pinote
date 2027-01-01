@@ -24,7 +24,7 @@ import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
-import { imageHashes } from './image-refs.ts';
+import { compactTitle, imageHashes } from './image-refs.ts';
 import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from './export.ts';
 import { backendCommand, supportsBackend, supportsDelegation } from './backend-command.ts';
 import { judgeRunner, type JudgeRunner } from './judge.ts';
@@ -32,13 +32,16 @@ import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
+import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 /** Set by build.mjs from Git. */
 declare const PINOTE_VERSION: string;
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -158,14 +161,15 @@ type Proposal = Pick<typeof state, typeof PROPOSED[number]>;
 const take = (to: Proposal, from: Proposal) => { for (const key of PROPOSED) if (from[key] === undefined) delete to[key]; else Object.assign(to, { [key]: structuredClone(from[key]) }); };
 function persist(proposal?: Proposal) {
   const snapshot = structuredClone(state);
-  if (uncertain) snapshot.warning = warning;
+  if (uncertain) snapshot.warning = state.warning || warning;
   stateWrites = stateWrites.catch(() => {}).then(() => {
     take(snapshot, proposal ?? state);
     const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
       if (snapshot.modelHistory?.length) log('Keeping model history in memory only: drafts and settings need the space.');
-      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory;
+      if (snapshot.seenSettings) log('Not saving which settings were seen: drafts and settings need the space.');
+      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory; delete snapshot.seenSettings;
       if (!fits()) throw new Error('Draft state exceeds its storage limit');
     }
     return atomic(join(dataDir, 'state.json'), snapshot);
@@ -361,9 +365,11 @@ async function boot() {
       }
       value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
     }
+    value.seenSettings = seenBefore(SETTINGS_LIST, value.seenSettings);
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
+    else state.seenSettings = allSeen(SETTINGS_LIST); // Nothing is new on a first install.
   }
   // Icon files nothing saved uses were picked for a change that was never saved, or replaced since.
   if (!readonly) {
@@ -786,6 +792,15 @@ async function boot() {
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
+  /** The warning for a start nobody confirmed. Only fixed wording is logged: the rest can hold Kitty's output or a path. */
+  const nameStart = async (id: number, error: { message: string; reason?: string }) => {
+    const cause = /Kitty (?:remote control failed|did not accept remote control|did not confirm the new pane|may already have opened the window|exited)|did not start|Backend (?:response timed out|response exceeded|returned an incomplete|interrupted)|Cannot st(?:art|op) the configured/.exec(error.message)?.[0] ?? 'other';
+    const detail = /no response within 5 s|exit status \d+|terminated by SIG[A-Z]+/.exec(error.reason ?? '')?.[0];
+    log(`Start of task #${id} not confirmed; Pinote is locked until the user has checked. Cause: ${cause}${detail ? `, ${detail}` : ''}`);
+    if (error.message.startsWith(`Task #${id} `)) return error.message; // It did not start, which could not be saved.
+    const list = await backend.call('snapshot', { view: 'active' }), task = list.ok ? (list.result as Snapshot).notes.find(note => note.id === id) : undefined;
+    return unconfirmedStart(id, task && { title: compactTitle(task.text), tag: task.tag }, error);
+  };
   /** `allowed`: asked just before the backend runs, for a call that nobody clicked. */
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'judge_merge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -806,7 +821,7 @@ async function boot() {
           const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
           log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
         }
-        if (op === 'judge_try' && supportsBackend(identity.version, 132)) params = { ...params as Operations['judge_try']['params'], tasks: true };
+        if (op === 'judge_try' && supportsBackend(identity.version, 133)) params = { ...params as Operations['judge_try']['params'], tasks: true };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
           await stateWrites.catch(() => {});
@@ -827,7 +842,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
+        let response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'judge_tick') { const { id, suggestion, ticked } = params as Operations['judge_tick']['params']; log(`Suggested follow-up ${suggestion} of task ${id} ${ticked ? 'ticked' : 'unticked'}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['judge_tick']['result']).changed ? 'saved' : 'no longer suggested'}`); }
         const created = op === 'transition' && response.ok ? (response.result as Operations['transition']['result']).created : undefined;
@@ -839,7 +854,10 @@ async function boot() {
         }
         if (journaled) {
           uncertain = !response.ok && response.error.code === 'unknown';
-          if (uncertain) state.warning = warning;
+          if (!response.ok && uncertain && (op === 'kitty' || op === 'chain_start' || op === 'request_changes')) {
+            const message = await nameStart(op === 'chain_start' ? (params as Operations['chain_start']['params']).ids[0] : (params as Operations['kitty']['params']).id, response.error);
+            response = { ...response, error: { code: 'unknown', message } }; state.warning = message;
+          } else if (uncertain) state.warning = warning;
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
           // Writes by the phone or the judge have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
@@ -1339,6 +1357,10 @@ async function boot() {
         const target = entry.isSymbolicLink() ? await stat(path).catch(missing) : entry;
         return target?.isDirectory() ? 'exists' : 'blocked';
       } catch { return 'unknown'; }
+    },
+    'log-settings': async (_event, ids: unknown, shown: unknown) => {
+      const known = SETTINGS_LIST.map(({ id }) => id).filter(id => Array.isArray(ids) && ids.includes(id));
+      if (known.length) log(`New or changed settings ${shown === true ? 'seen' : 'not shown until Settings closed, so they count as seen'}: ${known.join(', ')}`);
     },
     'choose-folder': async () => {
       const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] }), folder = result.canceled ? null : result.filePaths[0] ?? null;

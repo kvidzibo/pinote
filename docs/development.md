@@ -215,6 +215,14 @@ a time in one checkout: both builds replace `electron/dist`.
   `--no-sandbox`, disable security sysctls, or modify a user's machine
   configuration as a test workaround.
 
+### New settings
+
+Settings marks what is new since the user last saw it. The build lists all
+settings from the calls that draw them (`settings-list.mjs`) and fails on one it
+cannot name. New settings, list items and choices of a button group need nothing
+else. Describe any other change, or give the earlier name of a renamed setting,
+in `src/setting-notes.ts`.
+
 ### Version
 
 `electron/build.mjs` derives the desktop's version from Git: `0.2435.0+573a2df0`

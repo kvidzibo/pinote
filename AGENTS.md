@@ -7,6 +7,7 @@
 # UI
 - Prefer icons over text for action buttons; provide tooltips and accessible names.
 - Keep UI icon assets in the repository and include them in the application package.
+- New settings are marked in Settings automatically. When you change or rename one, or add a dropdown option, add a line to `electron/src/setting-notes.ts`.
 
 # Tests
 - XDG paths do not isolate `pi-note.json`: tests that load it point `PI_CODING_AGENT_DIR` at a temporary directory and restore it, or personal handlers load.
