@@ -22,6 +22,7 @@ import type { SendMode } from '../../pi/field-events.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
+import { useLine } from './use-log.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { compactTitle, imageHashes } from './image-refs.ts';
@@ -710,7 +711,7 @@ async function boot() {
     return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }), ...(supportsBackend(identity.version, 134) && { links }), ...(supportsBackend(identity.version, 137) && { accepts }), ...(supportsBackend(identity.version, 138) && { startsEarly }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
       ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task),
-      ...(supportsBackend(identity.version, 139) && { asks: !!model && !durableState.judgeOff }) };
+      ...(supportsBackend(identity.version, 140) && { asks: !!model && !durableState.judgeOff }) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -1000,7 +1001,7 @@ async function boot() {
     'judge-once': (_event, id: unknown, on: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || typeof on !== 'boolean') throw new Error('Invalid task');
       if (closing || readonly || state.warning) throw new Error('Nothing was saved: Pinote is locked or closing.');
-      if (!supportsBackend(identity.version, 139)) throw new Error('Judging a task once needs Pinote 0.139.0 or newer.');
+      if (!supportsBackend(identity.version, 140)) throw new Error('Judging a task once needs Pinote 0.140.0 or newer.');
       // At once, if nothing else is judged.
       if (judge.request(id, on) && on) void judge.tick().catch(error => logFailure('Stopped agents were not judged', error));
     },
@@ -1475,6 +1476,10 @@ async function boot() {
     try { trusted(event); } catch { return; }
     const drawn = perf.fromPage(records);
     if (drawn !== undefined) started('listMs', drawn);
+  });
+  ipcMain.on('use', (event, kind: unknown, name: unknown) => {
+    try { trusted(event); } catch { return; }
+    const line = useLine(kind, name); if (line) log(line);
   });
   const loaded = window.loadURL(`${origin}/index.html`);
   // Starting them earlier would delay the first list.

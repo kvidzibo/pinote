@@ -6,6 +6,7 @@ import { NoteError, type SuggestedTask } from './store.ts';
 import { taskTitle } from '../../pi/task-title.ts';
 import { clean } from '../../pi/extension/clean.ts';
 import type { Accepted } from '../../pi/extension/local-store.ts';
+import { listedFiles } from './listed-files.ts';
 import { conversation, fitConversation, readConversation, type Message, type Run } from './task-summary.ts';
 
 const MAX_REASON = 1000;
@@ -97,7 +98,9 @@ export interface Work {
 /** Without a text it is too long. */
 export interface Spec { name: string; text?: string }
 /** A task the judge suggests once this one is finished. A `text` of more than one line is the whole task as the agent drafted it, with its title. */
-export interface FollowUp { title: string; text: string; important: boolean }
+export interface FollowUp { title: string; text: string; important: boolean; /** Paths of the files the agent listed with its draft, also if `text` is the judge's own. */ files?: string[] }
+/** A task as the agent wrote it, with the paths of the local files listed with it. */
+export interface Draft { text: string; files: string[] }
 /** What exists already, so that the judge does not suggest it again. */
 export interface KnownTasks { open: string[]; saved: string[]; previous: Pick<SuggestedTask, 'title' | 'text' | 'ticked' | 'chosen' | 'created'>[] }
 /** `toRead`: finished, but the user still has to read a report or to choose tasks. `answers`: sent back with these, which the user lets Pinote accept. */
@@ -113,17 +116,22 @@ function readAnswers(value: unknown): Accepted[] {
   return answers;
 }
 /** Those that can become a task. An unusable one costs no verdict. */
-function readFollowUps(value: unknown, drafts: string[], most: number): FollowUp[] {
+function readFollowUps(value: unknown, drafts: Draft[], most: number): FollowUp[] {
   return (Array.isArray(value) ? value : []).map(item => {
-    const title = line(item?.title), draft = title && item.changed !== true && drafts.findLast(text => sameTitle(line(text.split('\n', 1)[0]), title));
-    return { title: shorten(shownTitle(title), MAX_TITLE), text: draft || shorten(line(item?.text), MAX_TEXT), important: item?.important === true };
+    const title = line(item?.title), draft = title ? drafts.findLast(({ text }) => sameTitle(line(text.split('\n', 1)[0]), title)) : undefined;
+    return { title: shorten(shownTitle(title), MAX_TITLE), text: draft && item.changed !== true ? draft.text : shorten(line(item?.text), MAX_TEXT), important: item?.important === true, ...(draft?.files.length && { files: draft.files }) };
   }).filter(({ title }, index, all) => title && all.findIndex(other => sameTitle(other.title, title)) === index).slice(0, most);
 }
+const BLOCKS = /^([ \t]*)(`{3,}|~{3,})[^`\n]*\n((?:[^\n]*\n)*?)[ \t]*\2[`~]*[ \t]*$/gm;
 /** What the agent wrote in code blocks of more than one line, oldest first, if it can become a task. */
-export function draftedTasks(messages: Pick<Message, 'from' | 'text'>[]): string[] {
-  return messages.filter(({ from }) => from === 'agent').flatMap(({ text }) => [...text.replaceAll('\r\n', '\n').matchAll(/^([ \t]*)(`{3,}|~{3,})[^`\n]*\n((?:[^\n]*\n)*?)[ \t]*\2[`~]*[ \t]*$/gm)]).flatMap(([, indent, , block]) => {
-    try { const text = validate_text(block.replaceAll(new RegExp(`^[ \\t]{0,${indent.length}}`, 'gm'), ''), MAX_DRAFT); return text.includes('\n') ? [text] : []; }
-    catch { return []; } // Empty, too long, or with characters a task cannot hold.
+export function draftedTasks(messages: Pick<Message, 'from' | 'text'>[]): Draft[] {
+  return messages.filter(({ from }) => from === 'agent').flatMap(({ text: message }) => {
+    const whole = message.replaceAll('\r\n', '\n'), blocks = [...whole.matchAll(BLOCKS)].filter(([, , , block]) => block.trim().includes('\n'));
+    const files = listedFiles([...blocks, undefined].map((block, i) => whole.slice(i ? blocks[i - 1].index + blocks[i - 1][0].length : 0, block?.index).replace(BLOCKS, '')));
+    return blocks.flatMap(([, indent, , block], i) => {
+      try { return [{ text: validate_text(block.replaceAll(new RegExp(`^[ \\t]{0,${indent.length}}`, 'gm'), ''), MAX_DRAFT), files: files[i] }]; }
+      catch { return []; } // Too long, or with characters a task cannot hold.
+    });
   });
 }
 /** As the title is shown, without the mark of a heading. */
@@ -131,7 +139,7 @@ const shownTitle = (title: string) => taskTitle(title).trim();
 export const sameTitle = (a: string, b: string) => caseFold(shownTitle(a)) === caseFold(shownTitle(b));
 
 /** `drafts`: tasks the agent wrote, which are suggested as they are. `accepts`: the user lets Pinote accept what the agent recommends. `advice`: follow-ups come with any verdict. */
-export function parseVerdict(answer: string, drafts: string[] = [], accepts = false, advice = false): Verdict {
+export function parseVerdict(answer: string, drafts: Draft[] = [], accepts = false, advice = false): Verdict {
   try {
     const { verdict, reason, to_read, follow_ups, answers } = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')), why = typeof reason === 'string' ? reason.trim() : '';
     if (['finished', 'send_back', 'needs_user'].includes(verdict) && why) {

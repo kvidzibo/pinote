@@ -1497,6 +1497,10 @@ span.change-note { display: block; }
 .follow-up > span { min-width: 0; overflow-wrap: anywhere; }
 .follow-up strong { display: block; color: #f3f5f8; }
 .follow-up strong + span { color: #b6bfce; }
+.follow-up-file { display: flex; align-items: flex-start; gap: 6px; margin-top: 3px; color: #b6bfce; }
+.follow-up-file > img { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.follow-up-file > span { min-width: 0; }
+.follow-up-file.missing { color: #ffd399; }
 .follow-up-draft { display: grid; grid-template-columns: 1fr auto; align-items: start; column-gap: 9px; }
 .follow-up-draft > button { margin-top: 6px; }
 .follow-up-draft > p { grid-column: 1 / -1; margin: 3px 0 0 25px; color: #b6bfce; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -68,6 +68,6 @@ const api: PinoteApi = {
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),
   cancelClose: () => ipcRenderer.invoke('cancel-close'),
-  perf: records => ipcRenderer.send('perf', records),
+  perf: records => ipcRenderer.send('perf', records), logUse: (event, name) => ipcRenderer.send('use', event, name),
 };
 contextBridge.exposeInMainWorld('pinote', Object.freeze(api));

@@ -1281,7 +1281,7 @@ only get the verdict and its [follow-ups](#suggested-follow-ups):
 - Completing the task creates what is ticked: **Complete + 2 tasks** on its page, in its action menu and on the ring in its row.
 
 There is no such mark without a judge model, or while **Judge** is off in [Settings → Pi → Judge](#configuration). **Judge** in
-**Settings → Actions** hides it in rows, and changes its icon. The judge log and `app.log` say when you asked. Needs Pinote 0.139.0+
+**Settings → Actions** hides it in rows, and changes its icon. The judge log and `app.log` say when you asked. Needs Pinote 0.140.0+
 with an external backend.
 
 #### What Pinote may do
@@ -1393,6 +1393,11 @@ report you have yet to read.
   Pinote 0.134.0+ with an external backend.
 - A task the agent drafted in a code block is copied word for word, if the judge names it by the first line of the block.
   The list shows its beginning; the arrow beside it shows the rest.
+- Local images and Markdown files the agent lists with such a draft come with it, also if the judge words the task itself.
+  They are links or images with a path from `/` or `~` or a `file:///` address, below the draft or in an introduction that
+  says they are attached. Pinote copies up to 20 images and 10 Markdown files as it saves the verdict, so they may be gone
+  from `/tmp` when you accept. The list names them, and those it could not attach with the reason; the created task names
+  these too. Needs Pinote 0.139.0+ with an external backend.
 - Nothing is created twice. **Undo** brings the task back and keeps the created ones.
 - The judge's card and the details in the [Archive](#archive) list them under **Follow-ups**. The judge log says what was
   suggested and created, and `app.log` the same by number.
@@ -1466,6 +1471,8 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
+  If another task of its [chain](#task-chains) is in **Review** or **Your turn**, accepting one from its page, ring or
+  action menu then opens that task's page, unless another page or dialog is open.
   With **Start next before review** on, the next step of its [chain](#task-chains) starts without waiting for you,
   if its own **Judge** is on. Other tasks in the same step must be done or Agent complete, too. A next task that
   did not start waits for **Start next**. Requesting changes later does not stop the tasks already started.

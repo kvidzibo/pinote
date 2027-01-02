@@ -42,10 +42,13 @@ export class ReminderModel {
       // Verdicts the user only wanted to see, with Judge off or on a READ ONLY task, by the run they are about.
       const advised = started?.size ? Object.fromEntries([...LocalStore.advised(this.paths.database, started)].map(([id, run]) => [String(id), run])) : {};
       // A sibling, as older clients check the keys of a finished task.
-      const suggested = started ? Object.fromEntries([...Object.entries(finishedTasks).map(([id, { run }]) => [id, run]), ...Object.entries(advised)].flatMap(([id, run]) => {
+      const about: Record<string, string> = { ...advised, ...Object.fromEntries(Object.entries(finishedTasks).map(([id, { run }]) => [id, run])) };
+      const suggested = started ? Object.fromEntries(Object.entries(about).flatMap(([id, run]) => {
         const tasks = store.suggestions(BigInt(id), run).map(({ id, title, text, important, ticked, linked }) => ({ id, title, text, important, ticked, ...(linked && { linked }) }));
         return tasks.length ? [[id, tasks]] : [];
       })) : {};
+      // By suggestion. A sibling too: an older app that still runs would refuse the whole list for a key it does not know.
+      const suggestedFiles = Object.fromEntries(Object.entries(suggested).flatMap(([id]) => store.suggestions(BigInt(id), about[id]).flatMap(({ id, files }) => files ? [[String(id), files.map(({ name, path, problem }) => ({ name, path, ...(problem && { problem }) }))]] : [])));
       // Those of a task the user accepted. One the judge completed has them among the rest of what it left.
       const followUps = view === 'archive' ? Object.fromEntries([...store.created_follow_ups()].filter(([id]) => !finishedTasks[id] && notes.some(n => Number(n.id) === id))) : {};
       const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
@@ -70,7 +73,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, ...(starts ? { starts } : {}), ...lost, ...(openTasks.length ? { openTasks } : {}), ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...(Object.keys(suggested).length ? { suggested } : {}), ...(Object.keys(advised).length ? { advised } : {}), ...(Object.keys(followUps).length ? { followUps } : {}), ...(Object.keys(accepted).length ? { accepted } : {}) };
+      return { notes, tags, ...(starts ? { starts } : {}), ...lost, ...(openTasks.length ? { openTasks } : {}), ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...(Object.keys(suggested).length ? { suggested } : {}), ...(Object.keys(suggestedFiles).length ? { suggestedFiles } : {}), ...(Object.keys(advised).length ? { advised } : {}), ...(Object.keys(followUps).length ? { followUps } : {}), ...(Object.keys(accepted).length ? { accepted } : {}) };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {
