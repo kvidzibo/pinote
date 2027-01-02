@@ -391,18 +391,22 @@ test('a task judged finished is Done once its work is on the main branch, and na
 
 test('the next step of a chain can start before the user accepts the one before, once all of that is done or Agent complete', async t => {
   const store = new Store(paths.database), file = join(root, 'session.jsonl'); t.after(() => store.close());
-  const [one, two, next, last] = ['One', 'Two', 'Next', 'Last'].map(text => store.add(text)); store.save_chain([[one, two], [next], [last]]);
+  const [one, two, next, last] = ['One', 'Two', 'Next', 'Last'].map(text => store.add(text)); store.save_chain([[one, two], [next], [last]]); let runs = 0; const begun = Date.now();
   const review = async (id: bigint, options: object) => {
-    const run = 'run' + id, at = Date.now(), { text, tag, agent_notes, updated_at: revision } = store.get(id);
+    const run = 'run' + ++runs, at = begun + runs * 1000, { text, tag, agent_notes, updated_at: revision } = store.get(id);
     LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
     LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag, text, agent_notes }));
-    const result = await call('judge_done', { id: Number(id), revision, run, merged: [], ...options }); assert.equal(result.changed, true); return result.next?.map((task: any) => BigInt(task.id));
+    const result = await call('judge_done', { id: Number(id), revision, run, merged: [], ...options }); assert.equal(result.changed, true); assert.equal(!!result.early, !!result.next?.length); return result.next?.map((task: any) => BigInt(task.id));
   };
   const statuses = () => store.chain_of(one).steps.map(step => step.map(({ status }) => status)), finished = async () => (await call('snapshot', { view: 'active' })).chainFinished;
   store.transition(one, 'start'); store.transition(two, 'start');
   assert.deepEqual(await review(one, { review: true, early: true }), [], 'Another one still works'); assert.deepEqual(statuses(), [['started', 'started'], ['waiting'], ['waiting']]);
+  assert.deepEqual(await review(two, { review: true, early: true }), [next]);
+  const { id: chain, steps } = store.chain_of(one); store.save_chain([...steps.map(step => step.map(task => task.id)), [store.add('More')]], chain); assert.deepEqual(statuses()[1], ['ready'], 'An edit of later steps keeps it');
+  LocalStore.recordInput(paths.database, Number(one), begun + runs * 1000 + 500, true); assert.deepEqual(await review(two, { review: true, early: true }), [], 'The other one goes on with changes');
+  assert.deepEqual(await review(one, { review: true, early: true }), [next]);
   assert.deepEqual(await review(two, { early: true }), [next]); assert.equal(store.get(one).state, 'in_progress'); assert.deepEqual(statuses()[1], ['ready']); assert.equal(await finished(), undefined, 'The step is not done');
-  store.transition(next, 'start'); store.transition(one, 'done'); assert.deepEqual(statuses(), [['started', 'started'], ['started'], ['waiting']], 'Accepting starts nothing again');
+  store.transition(next, 'start'); store.transition(one, 'done'); assert.deepEqual(statuses(), [['started', 'started'], ['started'], ['waiting'], ['waiting']], 'Accepting starts nothing again');
   assert.equal(await review(next, { review: true }), undefined, 'Only if asked'); assert.deepEqual(statuses()[2], ['waiting']);
 });
 

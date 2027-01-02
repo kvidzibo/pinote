@@ -160,7 +160,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     record(item.run, { step: review ? 'complete' : 'done' });
     for (const task of result.next ?? []) {
       // The settings may change while an earlier one opens, or this one waits for its turn.
-      const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : review ? own.startsEarly ? undefined : 'starting the next chain step before the review is off in the settings' : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
+      const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : result.early && !own.startsEarly ? 'starting the next chain step before the review is off in the settings' : review ? undefined : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
       const started = !barred() && await start(task, () => !barred()), why = !started && barred();
       if (why) log(`Task ${task.id} not started: ${why}`);
       record(item.run, { step: started ? 'started' : 'not_started', task: task.id, ...(why && { why }) });

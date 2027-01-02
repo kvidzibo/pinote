@@ -345,18 +345,14 @@ export class Store {
       AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?) AND status IN ('waiting','failed')
       AND note_id IN (SELECT id FROM notes WHERE state='active')`,chain,chain,step);
   }
-  /** The other tasks in progress in the same chain step. */
-  in_progress_beside(id:Id):Note[] {
+  /** The tasks of its chain step that are not done. */
+  open_in_step(id:Id):Note[] {
     return this.query(`SELECT n.* FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.step=c.step AND d.note_id=?
-      WHERE n.id<>? AND n.state='in_progress'`,id,id).map(noteFromRow);
+      WHERE n.state<>'done'`,id).map(noteFromRow);
   }
-  /** Makes the next step ready before the user accepted this one, if all that is left of it is this task and the `reviewed` ones. */
-  ready_early(id:Id,reviewed:ReadonlySet<Id>):void {
-    this.transaction(()=>{
-      const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(!task) return;
-      const open=this.query("SELECT n.id FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step);
-      if(open.every(note=>note.id===id||reviewed.has(note.id))) this.readyNext(task.chain_id,task.step);
-    });
+  /** Makes the next step ready before the user accepted this one. */
+  ready_early(id:Id):void {
+    this.transaction(()=>{ const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(task) this.readyNext(task.chain_id,task.step); });
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
   /** Compare the editor's original step membership and progress inside the write transaction. */
@@ -388,6 +384,7 @@ export class Store {
       return before.length===after.length&&before.every(task=>after.includes(task.id));
     };
     const completedBefore=(step:number)=>steps[step-1]?.every(id=>id!==null&&saved.get(id)?.state==='done');
+    const startedBefore=(step:number)=>(steps[step-1]??[]).every(id=>id!==null&&['in_progress','done'].includes(saved.get(id)?.state??''));
     if(keepStarted) {
       steps.forEach((ids,index)=>{
         // A started step may move or shrink, but cannot gain new members.
@@ -409,8 +406,8 @@ export class Store {
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
       let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
-      // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
-      if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
+      // Removal can leave a pending launch first, and the user may have yet to accept the same predecessor. Otherwise it must still be done.
+      if(status==='ready'&&!(samePredecessor(id,step)&&startedBefore(step))&&!(step>0&&completedBefore(step))) status='waiting';
       // No completion is left to make it ready where the editor moved it.
       else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active') status='ready';
       return {id,step,status,error:kept?.error??null};

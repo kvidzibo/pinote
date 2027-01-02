@@ -475,7 +475,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'transition' && result.created !== undefined && !list(result.created, id)) return false;
   if (operation === 'judge') return (result.followUps === undefined || list(result.followUps, task => shaped(task, { id, title: v => str(v), ticked: v => typeof v === 'boolean' }))) && (result.failure === undefined || str(result.failure)) && (result.retryAt === undefined || count(result.retryAt));
   if (operation === 'judge_merge') return result.changed ? result.merged === true && (result.commit === undefined || str(result.commit, 64)) : str(result.refused ?? result.waits);
-  if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) && (result.created === undefined || list(result.created, id)) &&
+  if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) && (result.created === undefined || list(result.created, id)) && (result.early === undefined || result.early === true) &&
     (result.next === undefined || Array.isArray(result.next) && result.next.every(task => exact(task, ['id','created_at']) && id(task.id) && str(task.created_at, 128)));
   if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
