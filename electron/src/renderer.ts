@@ -4282,15 +4282,16 @@ async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
   // The lock already says what may not have started.
   const problem = result.problem === state.warning ? undefined : result.problem;
   if (result.problem && !problem && !started.length && !failed.length) return;
-  const text = [...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
-    ...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
+  const text = [...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
     ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n');
-  const warned = !!problem || failed.length > 0 || !started.length, current = notice.querySelector('span');
-  if (notice.hidden || !current || notice.dataset.kind === 'information' && notice.querySelectorAll('button').length < 2) report(text, warned ? 'warning' : 'information');
-  else {
-    // Keep earlier failures and any live recovery or Undo controls.
-    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
-    launches.prepend(text + '\n'); current.prepend(launches); if (warned) setNoticeKind('warning'); fitWindow();
+  if (text) {
+    const current = notice.querySelector('span');
+    if (notice.hidden || !current || notice.dataset.kind === 'information' && notice.querySelectorAll('button').length < 2) report(text);
+    else {
+      // Keep earlier failures and any live recovery or Undo controls.
+      const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
+      launches.prepend(text + '\n'); current.prepend(launches); setNoticeKind('warning'); fitWindow();
+    }
   }
   // The button has gone: go on in the first task it was for.
   if (!held || document.activeElement !== document.body && !chainLines.get(chain.id)?.node.contains(document.activeElement)) return;

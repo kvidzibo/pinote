@@ -1636,7 +1636,6 @@ Right-click the button to choose those options for every task and start them, an
 **Also apply to later steps** for the tasks after them. **Differs** marks an option
 that is not the same in all of them; picking one replaces it in each.
 
-- A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
   started and a notice names it; no folder chooser opens. Start it from its row. An
