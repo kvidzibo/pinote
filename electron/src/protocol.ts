@@ -74,7 +74,8 @@ export type Operations = {
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
   /** Brings the Kitty tab of the running Pi that has the task selected to the front. */
-  focus_kitty: { params: { id: number }; result: { found: boolean } };
+  /** With the `run` of an open question, to the Pi session that asked it. */
+  focus_kitty: { params: { id: number; run?: string }; result: { found: boolean } };
   /** Opens the Pi session for watcher alerts, or brings its pane to the front. Only the main process sends it. */
   alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string; tabTitle?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };

@@ -2917,10 +2917,8 @@ function statusList(): readonly TaskStatus[] {
 function statusOf(task: Task): ShownStatus | undefined {
   if (!isProgress(task)) return;
   const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
-  // Kitty finds a tab by its task: with several, it may be one that did not ask.
-  const asked = openQuestion(task)?.session, holders = active?.openTasks?.filter(id => id === task.id).length ?? 0;
   const facts: StatusFacts = { complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
-    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: asked ? holders === 1 : holders > 0, asked };
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: active?.openTasks?.includes(task.id), asked: openQuestion(task)?.session };
   const found = situationOf(facts); if (!found) return;
   const status = statusFor(found.situation, statusList());
   return { ...found, status, opens: opensFor(found, status, facts) };
@@ -2998,9 +2996,11 @@ async function openStatus(task: Task, onPage = false): Promise<void> {
     case 'alert': return alertMenu(task);
     case 'session': return openAlertSession();
     case 'resume': api.logUse('action', 'resume'); return resumeSession(task, openQuestion(task)?.resume ?? active?.lostSessions?.[task.id]);
-    case 'kitty':
+    case 'kitty': {
+      const own = found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty';
       // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
-      if (!await goToKitty(task.id) && !closing && (found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
+      if (!await goToKitty(task.id, own ? openQuestion(task)?.run : undefined) && !closing && own) openReview(task, '[data-row-element="status"]');
+    }
   }
 }
 /** The icon and colour of a status. */
@@ -5779,15 +5779,15 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
-/** Whether it is there. */
-async function focusKitty(id: number): Promise<boolean> {
+/** Whether it is there. `run`: of the judge's question, for the Pi session that asked it, whichever has the task selected. */
+async function focusKitty(id: number, run?: string): Promise<boolean> {
   if (closing) return false;
-  const result = await call('focus_kitty', { id });
-  if (result && !result.found) report(`Task #${id} is not open in a running Pi in Kitty.`);
+  const result = await call('focus_kitty', { id, ...(run !== undefined && { run }) });
+  if (result && !result.found) report(run === undefined ? `Task #${id} is not open in a running Pi in Kitty.` : `The Pi session that asked about task #${id} is not open in Kitty.`);
   return !!result?.found;
 }
 /** From a control other than the Go to Kitty tab action. */
-function goToKitty(id: number): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id); }
+function goToKitty(id: number, run?: string): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id, run); }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();
