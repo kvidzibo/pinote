@@ -2052,14 +2052,15 @@ function configurePi(modal: Pane, select?: string): void {
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
   const judgeMerges = settingSwitch(), judgeEnds = segmented<'complete' | 'done'>('When judged finished', 'judge-ends', [['complete', 'Agent complete'], ['done', 'Done']]);
-  const startsNext = settingSwitch(), linksFollowUps = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), judgeStatus = settingSwitch(), judgeSwitches = [judgeStatus, startsNext, linksFollowUps, sendsBack, resumes], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
+  const startsNext = settingSwitch(), linksFollowUps = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), accepts = settingSwitch(), judgeStatus = settingSwitch(), judgeSwitches = [judgeStatus, startsNext, linksFollowUps, sendsBack, resumes, accepts], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
   const judgeReason = segmented<ReasonLength | 'long'>('Judge reason length', 'judge-reason', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']]);
   const showJudgeSends = () => { judgeSends.value = String(state.judgeSends ?? JUDGE_SENDS.default); };
   const judgeExpired = segmented<'compact' | ExpiredCache>('Expired cache', 'judge-expired', [['compact', 'Compact first'], ['ask', 'Ask me'], ['send', 'Continue anyway']]), expiredTokens = el('input');
   expiredTokens.type = 'number'; expiredTokens.step = '1'; expiredTokens.min = String(EXPIRED_TOKENS.min / 1000); expiredTokens.max = String(EXPIRED_TOKENS.max / 1000); expiredTokens.required = true; expiredTokens.setAttribute('aria-label', 'From size');
   const showExpiredTokens = () => { expiredTokens.value = String((state.judgeExpiredTokens ?? EXPIRED_TOKENS.default) / 1000); };
   const startsNextRow = settingRow('Start next chain step', startsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
-    sendRows = [settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
+    sendRows = [settingRow('Accept suggestions', accepts, 'When the agent asks you something and recommends an answer, Pinote says yes for you, and it goes on. Questions and answers stay on the task’s page. Still yours: creating tasks, running evals, what the agent calls dangerous, and questions without a recommendation. Counts for verdicts from now on. Off: a task with a question needs you.'),
+      settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
       settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.'),
       settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
     expiredRow = settingRow('From size', expiredTokens, 'In thousands of tokens. A smaller session goes on as it is.');
@@ -2079,8 +2080,8 @@ function configurePi(modal: Pane, select?: string): void {
     return { auto: mode === 'judge' ? mode : mode === 'session', model, thinking: thinking as Thinking, tabTitle, ...limits };
   };
   const judgeDraft = (): JudgeActs => {
-    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeLinksFollowUps, judgeResumes] = [startsNext, linksFollowUps, resumes].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
-    return { judgeOff: judgeOff || undefined, judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(), judgeStatusHidden: !judgeStatus.checked || undefined,
+    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeLinksFollowUps, judgeResumes, judgeAccepts] = [startsNext, linksFollowUps, resumes, accepts].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
+    return { judgeOff: judgeOff || undefined, judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeAccepts, judgeReason: reasonDraft(), judgeStatusHidden: !judgeStatus.checked || undefined,
       judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber,
       judgeExpired: expired === 'compact' ? undefined : expired, judgeExpiredTokens: tokens === EXPIRED_TOKENS.default ? undefined : tokens };
   };
@@ -2323,7 +2324,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; accepts.checked = !!state.judgeAccepts; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -3992,8 +3993,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, tasks.map(({ ticked, ...rest }) => rest)]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : [])); }
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : []), ...answersCard(task, active)); }
     for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
     const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
     if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
@@ -8514,6 +8515,14 @@ function followUpsCard(tasks: FinishedByAgent['followUps'], show: (id: number, s
   for (const [open] of taskLinks(tasks, show)) { const row = el('div'); row.append(open); value.append(row); }
   facts.append(el('dt', 'Follow-ups'), value); card.append(facts); return card;
 }
+/** What the judge accepted for the user when the agent of a task asked, oldest first. */
+function answersCard({ id }: Pick<Task, 'id'>, from: Snapshot | null | undefined): HTMLElement[] {
+  const all = from?.accepted?.[id]; if (!all?.length) return [];
+  const card = el('section', undefined, 'judge-card'), heading = el('h3', 'Accepted for you'), list = el('dl', undefined, 'judge-facts'); heading.id = `accepted-${id}`; card.setAttribute('aria-labelledby', heading.id);
+  for (const { at, question, answer } of all) { const value = el('dd'), asked = el('div'), said = el('div'); asked.append(el('strong', question)); said.append(...linkedText(answer)); value.append(asked, said); const time = el('dt'); time.append(judgedAt(at)); list.append(time, value); }
+  card.append(heading, list); return [card];
+}
+const judgedAt = (time: number) => el('time', new Date(time).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
 /** What the judge did for a task it completed. */
 function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown, suggested: FollowUp[] = []): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
@@ -8527,8 +8536,7 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
   const { prs } = done;
   fact('Merged', prs.length ? prs.map(({ url, merge, checks }) => [...linkedText(url), ...merge ? [' as ', webLink(url.replace(/\/pulls?\/\d+$/, '/commit/' + merge), merge.slice(0, 7), 'Open the merged commit')] : [], ...checks ? [' · ' + checksText[checks]] : []])
     : [[fieldItems(task.agent_notes.Worktrees).length ? 'No PR. The work in its worktree is on the main branch.' : 'No PR.']]);
-  const at = (time: number) => el('time', new Date(time).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
-  fact('Sent back', done.sent.length ? done.sent.map(({ at: time, reason }) => [at(time), ...linkedText(reason)]) : [['Never']]);
+  fact('Sent back', done.sent.length ? done.sent.map(({ at, reason }) => [judgedAt(at), ...linkedText(reason)]) : [['Never']]);
   fact('Follow-ups', taskLinks(done.followUps, show)); fact('Started next', taskLinks(done.next, show));
   fact('Judge', [[[done.model && shortModel(done.model), done.thinking && done.thinking + ' thinking', `${done.verdicts} verdict${done.verdicts === 1 ? '' : 's'}`, done.usd === null ? 'cost unknown' : costAmount(done.usd)].filter(Boolean).join(' · ')]]);
   card.append(line, facts); if (suggested.length) card.append(suggestions(task.id, done.run, suggested)); return card;
@@ -8869,7 +8877,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
         el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
   /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
-  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, tasks = [], prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
+  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, answers, tasks = [], prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
     const icon = (source: IconSource) => iconImage(source), own = (name: string) => icon({ src: customIconUrl(name) }), live = row.now?.state === 'judging' ? row.now : undefined, pi = () => icon({ src: 'icons/pi.svg' });
     const line = (text: string) => { const node = el('p'); node.append(...sentence(text)); return [node]; };
     switch (step) {
@@ -8898,8 +8906,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
       case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
-        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], // Agents were told something else while they could be allowed to save follow-up tasks.
-          ...said === undefined || !asks ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said))]]])]]; }
+        return [own('undo-2'), answers ? 'Pinote sent the agent back with a yes' : 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], // Agents were told something else while they could be allowed to save follow-up tasks.
+          ...said === undefined || !asks ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, answers))]]])]]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
         const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
         const body = el('p'); if (again) body.append('Stopped and judged again at ', again);
@@ -9243,7 +9251,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
         row.append(metadata);
       }
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, fields: fieldDisplays(), openLink, openFile });
-        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
+        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; body.prepend(...answersCard(task, snapshot)); if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;
