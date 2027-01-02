@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import './noon.mjs';
 import { launchApp } from './launch.mjs';
 import { saveFailure } from './diagnostics.mjs';
 import { closeApp } from './close-app.mjs';
@@ -13,8 +14,6 @@ import { judgedContent, LAST_START, LocalStore } from '../../pi/extension/local-
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
-// About noon here, whenever it runs: the headings depend on the day. Before any date is read.
-const ahead = 12-new Date().getUTCHours(); process.env.TZ = `Etc/GMT${ahead>0?'-':'+'}${Math.abs(ahead)}`;
 const root = await mkdtemp(join(tmpdir(), 'pinote-judge-log-e2e-')), bin = join(root,'bin');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
   HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),

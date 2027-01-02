@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
+import './noon.mjs';
 import { launchApp, skipUndo } from './launch.mjs';
 import { seenSettings } from './seen-settings.mjs';
 import { closeApp } from './close-app.mjs';
@@ -2312,7 +2313,7 @@ try {
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await page.waitForFunction(id=>document.querySelector(`[data-id="${id}"]`)?.classList.contains('undoable'),added.id);
   await page.screenshot({path:join(root,'completion-refresh.png')});
-  await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
+  await skipUndo(page); await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
   await writeFile(faultFile,'');
   assert.ok(call('snapshot',{view:'archive'}).notes.some(n=>n.id===added.id));
   await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'archive');
