@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFileSync, mkdirSync, readFileSync, statSync, watchFile, unwatchFile } from 'node:fs';
+import { appendFileSync, constants, mkdirSync, readFileSync, statSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pull-requests.js';
@@ -62,16 +62,20 @@ function sharedSerial<T>(run: () => Promise<T>): Promise<T> {
   return result;
 }
 const context = (meta: Record<string, unknown> | undefined) => Context.parse(meta?.[CONTEXT]);
-// Absolute executables that already reported a supported version, by file
-// identity: a replaced CLI is checked again, and a failed check is not remembered.
-// A name resolved through PATH is checked on every call.
+// Executables that already reported a supported version, by file identity: a
+// replaced CLI, or another one found first on PATH, is checked again, and a
+// failed check is not remembered. A relative path is checked on every call.
 const supported = new Map<string, { canFail: boolean }>();
 async function executable(command: string): Promise<string | null> {
-  if (!isAbsolute(command)) return null;
-  try {
-    const stat = await fs.stat(command);
-    return [await fs.realpath(command), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
-  } catch { return null; } // Running it reports the actual error.
+  for (const path of command.includes('/') ? [command] : (process.env.PATH ?? '').split(':').map((folder) => join(folder, command))) {
+    if (!isAbsolute(path)) return null;
+    try {
+      await fs.access(path, constants.X_OK);
+      const stat = await fs.stat(path);
+      if (stat.isFile()) return [await fs.realpath(path), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    } catch { /* The next folder may have it. */ }
+  }
+  return null; // Running it reports the actual error.
 }
 async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   signal.throwIfAborted();
@@ -101,24 +105,26 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
 }
 /** Answers a read from the last one while the task database's files are unchanged: a launch alone reads its task a dozen times. */
-const lastReads = { version: '', outputs: new Map<string, string>() };
-const databaseVersion = () => [database(), `${database()}-wal`].map((path) => {
-  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
-  return stat ? [path, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
+const lastReads = { version: '', outputs: new Map<string, string>(), since: 0 };
+const forgetReads = () => { lastReads.outputs = new Map(); lastReads.since = Date.now(); };
+// A `note` wrapper may use another database, whose changes do not show here: no agent gets a task read long ago.
+const forgetOldReads = () => { if (Math.abs(Date.now() - lastReads.since) > 10_000) forgetReads(); };
+const databaseVersion = (path: string) => [path, `${path}-wal`].map((file) => {
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat ? [file, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
 }).join('|');
 // A CLI read also activates due scheduled tasks, which a minimized desktop does not.
-function reminderDue() {
-  const notes = notesVersion(database());
+function reminderDue(notes: ReturnType<typeof notesVersion>) {
   try { return notes.read() === undefined || notes.reminderDue() !== false; }
   catch { return true; }
   finally { notes.close(); }
 }
 async function answered(cli: string | null, args: string[], run: () => Promise<string>): Promise<string> {
   // Anything else may write, also when it fails: what was read before no longer counts.
-  if (cli === null || args[0] !== 'list' && !(args[0] === 'agent' && args[1] === 'get')) { lastReads.outputs = new Map(); return run(); }
-  // Taken before reading: a change during a read is read again.
-  const version = `${cli}|${databaseVersion()}`, key = JSON.stringify(args);
-  if (lastReads.version !== version || reminderDue()) { lastReads.version = version; lastReads.outputs = new Map(); }
+  if (cli === null || args[0] !== 'list' && !(args[0] === 'agent' && args[1] === 'get')) { forgetReads(); return run(); }
+  // SQLite keeps the WAL beside the file that a symlink points to. Taken before reading: a change during a read is read again.
+  const notes = notesVersion(), version = `${cli}|${databaseVersion(notes.database)}`, key = JSON.stringify(args);
+  if (lastReads.version !== version || reminderDue(notes)) { lastReads.version = version; forgetReads(); }
   const { outputs } = lastReads, output = outputs.get(key) ?? await run();
   outputs.set(key, output);
   return output;
@@ -670,13 +676,14 @@ const features = (meta: Record<string, unknown> | undefined) => [scopedActions(m
 return {
   view: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
     const caller = context(meta);
-    if (!reported) lastReads.outputs = new Map();
+    if (!reported) forgetReads();
     reported = false;
     const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
     return view(data, ...features(meta), options.watcherLogPath);
   }),
-  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => agentContext(context(meta).state, signal, options.fieldAutomation, isCommand)),
+  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => { forgetOldReads(); return agentContext(context(meta).state, signal, options.fieldAutomation, isCommand); }),
   action: (input: unknown, signal: AbortSignal) => sharedSerial(async () => {
+  forgetOldReads();
   const params = Action.parse(input);
   const caller = context(params._meta);
   const state = caller.state;
@@ -787,6 +794,7 @@ return {
   }),
   /** Agent tools and their internal reads. Throws on invalid input or a rejected write; only a rejected field revision is retried. */
   tool: (name: string, input: unknown, meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
+    forgetOldReads();
     const caller = context(meta), state = caller.state;
     let result: unknown;
     if (name === 'get_task') {

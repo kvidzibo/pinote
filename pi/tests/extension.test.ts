@@ -100,6 +100,19 @@ test('branch-only restoration, selections saved by the former HTTP client and in
   await h.session.stop();
 });
 
+test('a read reloads the view only when it finds the selected task gone', async () => {
+  let task: unknown = { id: 7 };
+  const h = harness({ tool: async () => ({ result: task }), view: async (meta) => { h.metas.push(meta); return view(task ? (meta[UI_CONTEXT] as SavedState).state : { selectedId: null }); } });
+  await h.session.start([{ type: 'custom', customType: ENTRY_TYPE, data: { scope: SCOPE, contextId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 7 } } }], 'reads');
+  const views = h.metas.length;
+  await h.session.tool('get_current', {});
+  assert.equal(h.metas.length, views);
+  task = null;
+  await h.session.tool('get_current', {});
+  assert.equal(h.session.snapshot()?.state.selectedId, null, 'Nothing more is sent for a task completed elsewhere');
+  await h.session.stop();
+});
+
 test('field alerts are task-scoped and deduplicated across refresh and reload without model turns', async () => {
   const notice = { id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PR', message: 'Checks failed' };
   const selected = { ...view({ selectedId: 7 }), fieldNotifications: [notice, { ...notice, id: '12345678-1234-4234-8234-123456789013', taskId: 8 }] };
