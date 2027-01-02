@@ -4047,9 +4047,9 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), asked = openQuestion(task), found = statusOf(task);
     // While an alert has the task, its line says what is next.
-    const note = asked?.sent ? 'Your answer waits until its Pi session takes it, which needs pi-note 0.170.0 or newer' : judged?.verdict === 'finished' && !judged.outdated && found && SITUATIONS[found.situation].yours && !watcherAlerts.has(id) ? finishedNeeds(task) : undefined;
-    const judgedKey = JSON.stringify([judged, complete, note, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id, note)] : []), ...answersCard(task, active)); }
+    const note = asked?.sent ? 'Your answer waits until its Pi session takes it, which needs pi-note 0.170.0 or newer' : judged?.verdict === 'finished' && !judged.outdated && found && SITUATIONS[found.situation].yours && !watcherAlerts.has(id) ? finishedNeeds(task) : undefined, known = active?.worthKnowing?.[id];
+    const judgedKey = JSON.stringify([judged, complete, note, known, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, known, openById, tasks)] : judged ? [verdictLine(judged, id, note), ...knownCard(known)] : []), ...answersCard(task, active)); }
     for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
     const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
     if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
@@ -8648,8 +8648,16 @@ function answersCard({ id }: Pick<Task, 'id'>, from: Snapshot | null | undefined
   card.append(heading, list); return [card];
 }
 const judgedAt = (time: number) => el('time', new Date(time).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+/** What the agent of a finished task disclosed, below a verdict without a card. */
+function knownCard(known: string[] = []): HTMLElement[] {
+  if (!known.length) return [];
+  const card = el('section', undefined, 'judge-card'), facts = el('dl', undefined, 'judge-facts'), value = el('dd'); card.setAttribute('aria-label', KNOWN);
+  for (const text of known) { const row = el('div'); row.append(...linkedText(text)); value.append(row); }
+  facts.append(el('dt', KNOWN), value); card.append(facts); return [card];
+}
+const KNOWN = 'Worth knowing';
 /** What the judge did for a task it completed. */
-function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown, suggested: FollowUp[] = []): HTMLElement {
+function judgeCard(task: Task, done: FinishedByAgent, known: string[] = [], show: (id: number, state: string) => unknown, suggested: FollowUp[] = []): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
   card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
   text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text, showInJudgeLog({ task: task.id, run: done.run }));
@@ -8658,6 +8666,7 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
     const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
     facts.append(el('dt', name), value);
   };
+  fact(KNOWN, known.map(linkedText));
   const { prs } = done;
   fact('Merged', prs.length ? prs.map(({ url, merge, checks }) => [...linkedText(url), ...merge ? [' as ', webLink(url.replace(/\/pulls?\/\d+$/, '/commit/' + merge), merge.slice(0, 7), 'Open the merged commit')] : [], ...checks ? [' · ' + checksText[checks]] : []])
     : [[fieldItems(task.agent_notes.Worktrees).length ? 'No PR. The work in its worktree is on the main branch.' : 'No PR.']]);
@@ -9015,6 +9024,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       ['PRs and worktrees', () => input.prs.length + input.worktrees.length ? [...input.prs.flatMap(pr => [prLine(pr as Parameters<typeof prLine>[0]), ...pr.title ? [el('h4', pr.title)] : [], ...pr.description ? [part(pr.description)] : [], ...pr.diff ? [part(pr.diff, 'judge-diff')] : []]), ...input.worktrees.map(treeLine)] : ['None.']],
       ...input.tasks ? [['Other tasks', () => { const { open, saved, previous } = input.tasks!, group = (name: string, lines: string[]) => lines.length ? [el('h4', name), ...lines.map(line => el('p', line))] : [];
         return [...group('Open', open), ...group('Saved by the agent', saved), ...group('Suggested before', previous.map(({ title, text, ticked, chosen_by, created }) => `${ticked ? '☑' : '☐'} ${title} · ${created ? 'created' : `${ticked ? 'ticked' : 'unticked'} by ${chosen_by === 'person' ? 'you' : 'the judge'}`}${text && `: ${text}`}`))]; }]] : [],
+      ...input.accepted ? [['Accepted for you', () => input.accepted!.flatMap(({ question, answer }) => [el('h4', question), el('p', answer)])]] : [],
       [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
         el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
@@ -9036,6 +9046,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'waiting': return [own('brain'), 'Waiting for the answer'];
       case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
       case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', !data?.answer ? line(why) : why ? [...line(why), ...disclosures(row, [['Raw answer', () => [part(data.answer!)]]])] : [part(data.answer, 'judge-answer')]];
+      case 'noted': return [icon('information'), KNOWN, '', why.split('\n').flatMap(line)];
       case 'suggested': return [own('list-checks'), 'Judge suggested follow-ups', `${tasks.filter(({ ticked }) => ticked).length} of ${tasks.length} ticked`, tasks.map(({ title, ticked }) => el('p', `${ticked ? '☑' : '☐'} ${title}`))];
       case 'created': return [icon('add'), `Pinote created ${tasks.length === 1 ? 'a follow-up' : `${tasks.length} follow-ups`}`, 'as its task was done', tasks.map(({ id, title }) => { const line = el('p'), link = textButton(title, () => openCreated(id!)); link.className = 'task-link'; link.title = `Open task #${id}`; line.append(link); return line; })];
       case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
@@ -9260,7 +9271,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
   };
   const closeReply = () => { const id = reply!.id; reply = undefined; draw(); focusOn(id, '[data-act="changes"]'); };
   const finishedCard = (task: Task, done: FinishedByAgent) => {
-    const card = judgeCard(task, done, showTask);
+    const card = judgeCard(task, done, snapshot?.worthKnowing?.[task.id], showTask);
     if (reply?.id === task.id) { reply.update(task, done); card.append(reply.box); }
     else {
       const actions = el('div', undefined, 'judge-actions'), act = (icon: IconSource, label: string, text: string, name: string, run: () => unknown) => {
@@ -9400,7 +9411,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
         row.append(metadata);
       }
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, fields: fieldDisplays(), openLink, openFile });
-        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; body.prepend(...answersCard(task, snapshot)); if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
+        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; body.prepend(...answersCard(task, snapshot)); if (done) body.prepend(finishedCard(task, done)); else body.prepend(...knownCard(snapshot?.worthKnowing?.[task.id]), ...followed ? [followUpsCard(followed, showTask)] : []);
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;

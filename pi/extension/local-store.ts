@@ -77,10 +77,11 @@ export type OrdinaryRun = { id: string; task: number; file: string; started: num
 /** A question of the agent and what it recommended, which the judge accepted for the user. */
 export type Accepted = { question: string; answer: string };
 /** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request,
- * `diffs` the digest of each diff the judge read, `toRead` whether a finished task has something the user must read first: it is never completed without them. `answers`: what an agent that is sent back is told about its questions. */
-export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string>; diffs?: Record<string, string>; toRead?: true; answers?: Accepted[] };
+ * `diffs` the digest of each diff the judge read, `toRead` whether a finished task has something the user must read first: it is never completed without them. `answers`: what an agent that is sent back is told about its questions.
+ * `worthKnowing`: what its agent disclosed about a finished task, one line each. */
+export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string>; diffs?: Record<string, string>; toRead?: true; answers?: Accepted[]; worthKnowing?: string[] };
 /** `outdated`: the agent went on, a pull request got another commit, or the task was edited. */
-export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'answers'> & { at: number; outdated: boolean };
+export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'answers' | 'worthKnowing'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
  * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. */
@@ -89,19 +90,19 @@ export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
  * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. `sent`: what its session took. `runs`: when its agent worked, from start to end. */
-export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
+export type FinishedTask = { run: string; at: number; reason: string; worthKnowing?: string[]; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** Where an answer to a "Needs you" of the judge goes: the run it is about, and its session as for FinishedTask, with its ID in `resume` if it is closed. `sent`: an answer was sent, and the agent has not gone on yet. */
 export type OpenQuestion = { run: string; session: FinishedTask['session']; resume?: string; sent?: true };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
-export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
+export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | /** What is worth knowing. Read from the verdict, never saved. */ 'noted' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks: always, since the judge suggests them to the user. */ asks?: true; /** Follow-up tasks the judge suggested, as it ticked them, or those created from them. */ tasks?: { title: string; id?: number; ticked?: true }[]; /** Its session is compacted first, for this reason. */ compacts?: string; /** What it was told about its questions. */ answers?: Accepted[];
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
   session: string | null; verdict: Verdict['verdict'] | null; reason: string | null; failure: string | null; steps: JudgeStep[] };
 /** A try with what became of its verdict since. `verdict` and `reason` are then the current ones. `id` is negative for a verdict from before tries were saved. */
-export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
+export type LoggedTry = JudgeTry & Pick<Verdict, 'worthKnowing'> & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
 /** How many steps one try keeps. */
 const MAX_STEPS = 300;
 /** Where the judge's Pi sessions are, beside the database. */
@@ -136,8 +137,8 @@ const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: C
 const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${JUDGE_AGAIN})`;
-/** What a verdict's column says about its pull requests, by URL, whether there is something to read, and what it answers. */
-const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean } => { const { diffs = {}, toRead, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, ...(answers && { answers }) }; };
+/** What a verdict's column says about its pull requests, by URL, whether there is something to read, what it answers, and what is worth knowing. */
+const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers' | 'worthKnowing'> & { toRead: boolean } => { const { diffs = {}, toRead, answers, worthKnowing, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, ...(answers && { answers }), ...(worthKnowing && { worthKnowing }) }; };
 const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 // A row in judge_done without a time in verdict_acts means Agent complete. The first newer writer creates that table.
@@ -319,12 +320,12 @@ export class LocalStore {
     } finally { store?.close(); }
   }
   /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, answers }: Verdict, content: string, also?: () => void): boolean {
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, answers, worthKnowing }: Verdict, content: string, also?: () => void): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
-        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(answers?.length && { answers }) }));
+        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(answers?.length && { answers }), ...(worthKnowing?.length && { worthKnowing }) }));
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
         return true;
@@ -442,13 +443,13 @@ export class LocalStore {
       const saved = hasTable(db, 'judge_done'), runs = db.prepare('SELECT started,finished FROM task_runs WHERE task_id=? AND finished<=?');
       const verdicts = db.prepare('SELECT v.*,a.taken FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
       const waiting = started && db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...started.keys()])).flatMap(row => waitsForReview(row, started.get(Number(row.task_id))) ? [row.run] : []);
-      const rows = db.prepare(`SELECT a.run,a.task_id,coalesce(a.done,v.at) AS done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
+      const rows = db.prepare(`SELECT a.run,a.task_id,coalesce(a.done,v.at) AS done,v.reason,v.commits,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
         coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<coalesce(a.done,v.at)),0) AS earlier
         FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run ${saved ? 'LEFT JOIN judge_done d ON d.run=a.run' : ''}
         WHERE ${waiting ? 'a.run IN (SELECT value FROM json_each(?))' : 'a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id)'}`).all(...waiting ? [JSON.stringify(waiting)] : []);
       return new Map(rows.map(row => {
-        const all = verdicts.all(row.task_id, row.earlier, row.at), asked = all.filter(verdict => verdict.model !== null);
-        return [Number(row.task_id), { run: String(row.run), at: Number(row.done), reason: String(row.reason), model: row.model === null ? null : String(row.model),
+        const all = verdicts.all(row.task_id, row.earlier, row.at), asked = all.filter(verdict => verdict.model !== null), { worthKnowing } = judgedPRs(row);
+        return [Number(row.task_id), { run: String(row.run), at: Number(row.done), reason: String(row.reason), ...(worthKnowing && { worthKnowing }), model: row.model === null ? null : String(row.model),
           thinking: row.thinking === null ? null : String(row.thinking), usd: asked.some(verdict => verdict.usd === null) ? null : asked.reduce((sum, verdict) => sum + Number(verdict.usd), 0),
           verdicts: all.length, checked: row.checked !== null, ...(row.prs !== null && { prs: JSON.parse(String(row.prs)) as MergedPR[] }),
           sent: all.flatMap(verdict => verdict.taken === null ? [] : [{ at: Number(verdict.taken), reason: String(verdict.reason) }]),
@@ -650,12 +651,12 @@ export class LocalStore {
   }
 
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
-  static verdicts(database: string): Record<string, TaskVerdict> {
+  static verdicts(database: string): Record<string, TaskVerdict & Pick<Verdict, 'worthKnowing'>> {
     try {
       return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED}${db.prepare("SELECT 1 FROM sqlite_master WHERE name='verdict_acts'").get() ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=v.run AND a.done IS NOT NULL)' : ''} AS passed
-        FROM task_verdicts v JOIN task_runs r ON r.id=substr(v.run,1,instr(v.run||'/','/')-1) ORDER BY v.at`).all().map(row => [String(row.task_id),
-        { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
-          usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
+        FROM task_verdicts v JOIN task_runs r ON r.id=substr(v.run,1,instr(v.run||'/','/')-1) ORDER BY v.at`).all().map(row => { const { worthKnowing } = judgedPRs(row); return [String(row.task_id),
+        { ...(worthKnowing && { worthKnowing }), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
+          usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }]; })) ?? []);
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
@@ -690,7 +691,7 @@ export class LocalStore {
       return rows.map(row => ({ id: Number(row.id), run: String(row.run), task: Number(row.task_id), stopped: Number(row.stopped), started: Number(row.started), ended: number(row.ended ?? row.now_at), model: text(row.model), thinking: text(row.thinking), usd: number(row.usd ?? row.now_usd),
         session: text(row.session), verdict: (row.now ?? row.verdict) as JudgeTry['verdict'], reason: text(row.now_reason ?? row.reason), failure: text(row.failure), steps: JSON.parse(String(row.steps)) as JudgeStep[],
         // Without a saved verdict, the agent went on before there was one.
-        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: row.commits === null ? [] : Object.keys(judgedPRs(row).commits),
+        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: [], ...row.commits !== null && (({ commits, worthKnowing }) => ({ commits: Object.keys(commits), ...(worthKnowing && { worthKnowing }) }))(judgedPRs(row)),
         sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete, touched: !!row.touched })).sort((a, b) => b.started - a.started || b.id - a.id);
     }) ?? [];
   }
