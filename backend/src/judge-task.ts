@@ -8,8 +8,9 @@ import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension, type AskProgress } from './ask-model.ts';
 import { imageHashes, MARKDOWN } from './images.ts';
-import { fileProblem, MISSING, type ListedFile } from './listed-files.ts';
+import { fileProblem, MISSING, NOT_ATTACHED, type ListedFile } from './listed-files.ts';
 import { judge, sameTitle, type FollowUp, type KnownTasks, type ReasonLength, type Spec, type Work } from './judge.ts';
+import type { Source } from './preview.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note, type SuggestedFile, type SuggestedTask } from './store.ts';
@@ -155,8 +156,12 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 /** What the judge reads at most of pull requests and specs, and of one file the task only names, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
 const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
-/** Whether a path in the folder of a task is a link to something outside it. */
-const leaves = (folder: string | null, path: string, real: string) => !!folder && !outside(folder, path) && outside(realpathSync(folder), real);
+/** Where a file that was opened really is. Throws if it is a link that leads from a Markdown file to another type, or out of the folder of the task. */
+function realFile(opened: number, path: string, folder: string | null): string {
+  const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
+  if (file.ino !== there.ino || file.dev !== there.dev || /\.md$/i.test(path) && !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) throw new NoteError('A link to another file.');
+  return real;
+}
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, as they are in its folder. Ends once they
  * have more than `room` characters. */
 function specs(store: Store, { text }: Note, folder: string | null, room: number): Spec[] {
@@ -169,15 +174,14 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     if (file?.mime === MARKDOWN) add({ name: names.get(hash) ?? 'attached.md', text: Buffer.from(file.bytes).toString() });
   }
   // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
-  for (const [, , quoted, plain] of text.replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
+  for (const [, , quoted, plain] of text.replace(NOT_ATTACHED, '').replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
     if (room < 0) return found;
     const name = (plain ?? quoted).replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
     if (name.includes('://') || !isAbsolute(path)) continue; // Not from the web.
     const opened = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); // Before it is checked, so that nothing else can take its place.
     try {
-      const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
-      // A link in the folder must not lead to anything else.
-      if (seen.has(real) || !file.isFile() || file.ino !== there.ino || file.dev !== there.dev || !/\.md$/i.test(real) || leaves(folder, path, real)) continue;
+      const real = realFile(opened, path, folder), file = fstatSync(opened);
+      if (seen.has(real) || !file.isFile()) continue;
       seen.add(real);
       const text = file.size <= 4 * MAX_NAMED ? readFileSync(opened, 'utf8') : undefined; // At most four bytes each.
       add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
@@ -196,17 +200,14 @@ function knownTasks(store: Store, { id, tag }: Note, runs: { started: number; fi
 async function readFiles(paths: string[], folder: string | null, copy: (path: string) => Uint8Array | undefined): Promise<ListedFile[]> {
   const { readImage, readMarkdown } = await import('./preview.ts'), files: ListedFile[] = []; let images = 0, documents = 0;
   for (const path of paths) {
-    const markdown = /\.md$/i.test(path), read = (from: string, bytes?: Uint8Array) => markdown ? readMarkdown(from, bytes) : readImage(from, bytes);
+    const markdown = /\.md$/i.test(path), read = (source: Source) => markdown ? readMarkdown(path, source) : readImage(path, source);
     let file: ListedFile;
     if (markdown ? documents === 10 : images === 20) file = { path, problem: markdown ? 'More than 10 Markdown files' : 'More than 20 images' };
-    else try {
-      const real = realpathSync(path);
-      // The judge of the created task gets a Markdown file, so a link must not lead to anything else.
-      file = markdown && !/\.md$/i.test(real) || leaves(folder, path, real) ? { path, problem: 'A link to another file' } : { path, preview: await read(real) };
-    } catch (error) {
+    else try { file = { path, preview: await read({ check: opened => { realFile(opened, path, folder); } }) }; }
+    catch (error) {
       if (cancellationSignal.aborted) throw error;
       const problem = fileProblem(error), bytes = problem === MISSING ? copy(path) : undefined;
-      file = bytes ? { path, preview: await read(path, bytes) } : { path, problem };
+      file = bytes ? { path, preview: await read({ copy: bytes }) } : { path, problem };
     }
     if (file.preview) { if (markdown) documents++; else images++; }
     files.push(file);

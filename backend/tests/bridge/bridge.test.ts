@@ -572,10 +572,19 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   assert.deepEqual(made, [`Show totals\nWhy.\n\nFollow-up of #${id}: Export orders\n\n[copy.md](pinote:sha256-${hash('# Spec')})\n\n${skipped('page.html')}\n\n![goal](pinote:sha256-${hash(png(2))})\n\n${skipped('gone.png')}`,
     `Sort them\n\nShort.\n\nFollow-up of #${id}: Export orders\n\n![other](pinote:sha256-${hash(png(3))})`]);
   assert.deepEqual(store.prune_images([]), []); assert.ok(store.image(hash(png(3))));
+  // What is at such a path later does not say what the task is about.
+  const notes = join(root, 'later.md'); undo(); says({ to_read: true, follow_ups: [short('Show less')] }); assert.ok((await done((await judged({}, `${block('Show less')}\n[later](${notes})`)).run, true)).changed);
+  const less = store.get(BigInt((await accept()).created[0])); assert.match(less.text, /not attached: `.*later\.md` \(Missing\)$/); writeFileSync(notes, 'Other'); store.transition(less.id, 'start');
+  LocalStore.recordRun(paths.database, { id: 'less', task: Number(less.id), file, started: now, finished: now + runs * 1000, usd: null }); LocalStore.recordStop(paths.database, Number(less.id), 'less');
+  const now2 = store.get(less.id); await call('judge', { id: Number(less.id), revision: now2.updated_at, run: 'less', content: judgedContent({ started: store.last_start(less.id), tag: now2.tag, text: now2.text, agent_notes: now2.agent_notes }), model: 'hosted/large', prs: [] }); assert.deepEqual([input().task, input().specs], [less.text, undefined]);
+  // A file the task has no room for is not kept.
+  store.prune_images([]); mkdirSync(files); const many = Array.from({ length: 8 }, (_, i) => join(files, `${i}.png`)); many.forEach((path, i) => writeFileSync(path, png(10 + i))); undo(); says({ to_read: true, follow_ups: [short('Long')] });
+  await judged({}, `${block('Long\n' + 'x '.repeat(15_980))}\n${many.map(path => `![](${path})`).join('\n')}`); const problems = store.suggestions(id).at(-1)!.files!.map(({ problem }) => problem);
+  assert.ok(!problems[0] && problems.at(-1) === 'Note text cannot exceed 32768 characters'); assert.deepEqual(store.prune_images([]), []); rmSync(files, { recursive: true });
   // Once a suggestion is gone, so are its files.
   mkdirSync(files); writeFileSync(join(files, 'goal.png'), png(4)); writeFileSync(join(files, 'page.html'), '<p>'); undo(); const shown = `${block('Show more')}\n![Goal](${files}/goal.png)\n[page](${files}/page.html)`;
   says({ to_read: true, follow_ups: [short('Show more')] }); assert.ok((await done((await judged({}, shown)).run, true)).changed); assert.deepEqual(await given(), [[['goal.png', undefined], ['page.html', 'Only PNG, JPEG, GIF and WebP images are supported']]]);
-  assert.deepEqual(store.prune_images([]), []); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
+  assert.ok(!store.prune_images([]).includes(hash(png(4)))); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

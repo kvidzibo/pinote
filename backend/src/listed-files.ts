@@ -28,7 +28,11 @@ export function listedFiles(gaps: string[]): string[][] {
   const split = gaps.map((gap, i) => {
     const lines = gap.split('\n'), first = i === 0, last = i === gaps.length - 1;
     let end = lines.findIndex(line => BEGINS.test(line)), start = lines.findLastIndex(line => BEGINS.test(line));
-    if (end < 0 && !first && !last) end = start = lines.findIndex(line => LABEL.test(line));
+    if (end < 0 && !first && !last) {
+      // The last line can lead to the next draft, too: "For the second one, attach …:".
+      const lead = lines.findLastIndex(line => line.trim());
+      start = end = lines.findIndex((line, i) => LABEL.test(line) || i === lead && /:[\s*_]*$/.test(line));
+    }
     let attached = false;
     const above = lines.slice(start < 0 ? first ? 0 : lines.length : start).filter(line => {
       const rest = line.replace(LINKS, ']');
@@ -40,6 +44,9 @@ export function listedFiles(gaps: string[]): string[][] {
   return split.slice(1).map(({ below }, i) => paths([...split[i].above, ...below]));
 }
 
+/** The line of a created task about a file it has to do without. Its judge has to, too, whatever is at that path by then. */
+export const notAttached = (path: string, problem: string) => `Listed with this draft, but not attached: \`${shownPath(path)}\` (${problem})`;
+export const NOT_ATTACHED = /^Listed with this draft, but not attached: `.*$/gm;
 /** As a task or the judge's card can show it. */
 export const shownPath = (path: string) => path.replace(/[`\p{C}\p{Zl}\p{Zp}]/gu, ' ');
 export const fileName = (path: string) => shownPath(basename(path));

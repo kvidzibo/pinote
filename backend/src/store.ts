@@ -11,7 +11,7 @@ import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, MARKDOWN, type ImageInfo, type StoredInfo } from './images.ts';
 import type { Preview } from './preview.ts';
-import { fileName, fileProblem, shownPath, type ListedFile } from './listed-files.ts';
+import { fileName, fileProblem, notAttached, type ListedFile } from './listed-files.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
@@ -585,8 +585,10 @@ export class Store {
   private keepFiles(body:string,files:ListedFile[]):SuggestedFile[] {
     return files.map(({path,preview,problem})=>{
       const name=fileName(path), add=(next:string)=>{ const text=validate_text(next).slice(body.length); body+=text; return text; };
-      if(preview) try { const {hash}=this.insertImage(preview.bytes,preview.info); return {path,name,text:add(preview.attach(body,hash)),hash}; } catch(error) { problem=fileProblem(error); }
-      let text=''; try { text=add(`${body}\n\nListed with this draft, but not attached: \`${shownPath(path)}\` (${problem})`); } catch { /* Only the card names it. */ }
+      if(preview) try {
+        const hash=createHash('sha256').update(preview.bytes).digest('hex'), text=add(preview.attach(body,hash)); this.insertImage(preview.bytes,preview.info); return {path,name,text,hash};
+      } catch(error) { problem=fileProblem(error); }
+      let text=''; try { text=add(body+'\n\n'+notAttached(path,problem!)); } catch { /* Only the card names it. */ }
       return {path,name,text,problem};
     });
   }

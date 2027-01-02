@@ -56,6 +56,8 @@ test('a draft gets the local files listed with it, below it or in its introducti
   assert.deepEqual(files('[Report](/tmp/report.md)', '**Draft 1**, tag `a`. Attachments: [one](/tmp/one.md)', block('One'), '**Draft 2**. Attachment: [two](/tmp/two.md)', block('Two')), [['/tmp/one.md'], ['/tmp/two.md']]);
   assert.deepEqual(files('## Task 1', block('One'), 'Attach: [one](/tmp/one.md)', '## Task 2', 'See [the page](/tmp/page.md).', block('Two'), '![Two](/tmp/two.png)'), [['/tmp/one.md'], ['/tmp/two.png']]);
   assert.deepEqual(files('**Tag:** a', '**Attachment:** [one](/tmp/one.md)', '**Text:**', block('One'), '**Tag:** a', '**Attachment:** [two](/tmp/two.md)', '**Text:**', block('Two')), [['/tmp/one.md'], ['/tmp/two.md']]);
+  assert.deepEqual(files(block('One'), '![One](/tmp/one.png)', 'For the second, attach [two](/tmp/two.md):', block('Two')), [['/tmp/one.png'], ['/tmp/two.md']]);
+  assert.deepEqual(files(block('One'), 'Attachments:', '- [one](/tmp/one.md)', block('Two')), [['/tmp/one.md'], []]);
 });
 
 test('what the agent recommends is accepted only if the user allows it, and always with its question', () => {
