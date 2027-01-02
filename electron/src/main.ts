@@ -1079,7 +1079,7 @@ async function boot() {
       const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeStartsEarly, judgeLinksFollowUps, judgeSendsSince, judgeResumes, judgeAccepts, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
         Object.entries({ 'start next step': judgeStartsNext, 'start it before the review': judgeStartsEarly, 'link follow-ups': judgeLinksFollowUps, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'accept suggestions': judgeAccepts }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
-      if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, on }) => `${id}${hidden ? ' (hidden)' : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
+      if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, click, on }) => `${id}${hidden ? ' (hidden)' : ''}${click ? ` (click: ${click})` : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: alerts ${own?.auto === 'judge' ? 'as the judge decides' : own?.auto ? 'to the alert session' : 'only marked'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}, own agent up to ${own?.ownTokens ?? ALERT_DEFAULTS.ownTokens} tokens, cache ${own?.cacheMinutes ?? ALERT_DEFAULTS.cacheMinutes} min, ${own?.tries ?? ALERT_DEFAULTS.tries} tries a day`);
@@ -1202,11 +1202,13 @@ async function boot() {
         const wake = (id as { wake?: unknown }).wake;
         if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
         // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or text the user sent starts a turn. That text waits for an empty editor.
-        const goOn = resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task), send = goOn && !!state.resumeContinues && supportsBackend(identity.version, 141);
+        const goOn = resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task),
+          // Read now, as the judge can answer while a folder is picked: "continue" must not go out as the answer to what it left to the user.
+          left = LocalStore.verdicts(database)[task], asks = left?.verdict === 'needs_user' && !left.outdated, send = goOn && !asks && !!state.resumeContinues && supportsBackend(identity.version, 141);
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
           ...(goOn && { prompt: 'continue' }), ...(send && { send }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
-        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${state.resumeContinues ? ', as sending needs Pinote 0.141.0 or newer' : ''}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
+        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${!state.resumeContinues ? '' : asks ? ', as the judge has a question for the user' : ', as sending needs Pinote 0.141.0 or newer'}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);
         return resumed;

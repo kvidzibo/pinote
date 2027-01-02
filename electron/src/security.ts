@@ -211,12 +211,12 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 256) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 const validSeenSettings = (seen: unknown) => Array.isArray(seen) && seen.length <= 10000 && [...seen].every(id => str(id, 512) && id) && new Set(seen).size === seen.length;
-// A newer version may know more situations and colors: their names only have to be well-formed.
+// A newer version may know more situations, colors and click targets: their names only have to be well-formed.
 function validStatuses(list: unknown): boolean {
   if (!Array.isArray(list) || !list.length || list.length > STATUS_LIMITS.count) return false;
   const named = (v: unknown) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(v), unique = (values: unknown[]) => new Set(values).size === values.length;
-  return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) && Object.hasOwn(one, 'hidden') ? ['hidden'] : [])]) && named(one.id) && !STATUS_FILTERS.includes(one.id as string) && typeof one.name === 'string' && typeof one.text === 'string' &&
-    !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (one.hidden === undefined || one.hidden === true) && Array.isArray(one.on) && [...one.on].every(named)) &&
+  return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) ? ['hidden','click'].filter(key => Object.hasOwn(one, key)) : [])]) && named(one.id) && !STATUS_FILTERS.includes(one.id as string) && typeof one.name === 'string' && typeof one.text === 'string' &&
+    !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (!Object.hasOwn(one, 'hidden') || one.hidden === true) && (!Object.hasOwn(one, 'click') || named(one.click)) && Array.isArray(one.on) && [...one.on].every(named)) &&
     unique(list.map(({ id }) => id)) && unique(list.flatMap(({ on }) => on));
 }
 /** Takes what older versions saved for assigning tasks to agents out of the layouts, before they are checked. True if there was any. */

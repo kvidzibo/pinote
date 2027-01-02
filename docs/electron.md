@@ -173,7 +173,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   changed first**, which counts edits, tag changes, starts, due reminders and agent
   updates. An order saved before they were separate applies to both. **In progress** adds:
   - **By status** (**Your turn first** before): in the order of [your statuses](#your-own-statuses), as shipped
-    **Your turn**, **Review**, **Judging**, **Judge · waiting**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
+    **Your turn**, **Needs you**, **Review**, **Judging**, **Judge · waiting**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
@@ -1126,7 +1126,8 @@ These are the shipped statuses. You can [change them](#your-own-statuses).
 
 | Status | Shown when |
 | --- | --- |
-| **Your turn · 12m** (amber) | The alert session asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
+| **Your turn · 12m** (amber) | The alert session asks you, an alert needs you to choose who fixes it, its Pi session was closed, or its agent stopped and nothing else comes |
+| **Needs you · 12m** (amber) | The [judge](#judge) leaves the task to you: it has a question, or Pinote may not act on its verdict |
 | **Review** (green) | The [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
 | **Judging** (blue) | The [judge](#judge) reads it now |
 | **Judge · waiting** (grey) | It comes next, or the judge waits for its usage limit or its next try |
@@ -1150,10 +1151,13 @@ draft holds up, or one no [watcher](#field-watchers) checks. A task started with
 status, also when it is started again after an agent worked on it. Just after the desktop starts,
 a stopped agent has none until the watchers run.
 
-A click goes where you can act: to the task page for a review or a verdict, to the
-[alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
-resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
-There, the status is a button only for a closed session, which it resumes too.
+Unless you [choose another place](#your-own-statuses), a click goes where you can act: to the task page for a review or
+a verdict Pinote may not act on, to the [alert's menu](#alert-session), to the alert session when it works or asks, to the
+closed Pi session, which it resumes, and otherwise to the task's Kitty tab. A question of the judge goes to the Pi session it is
+about, or to the task page if that session is gone, not in Kitty or on another task, or if
+several have the task open. The task page shows the alert and the verdict as well,
+and opens the alert's menu. There, the status is a button only when it stands for a closed session, which it resumes,
+wherever a click in the list goes.
 
 When an in-progress task needs you, a line below its title says why: `PR #88 checks failed`, the judge's reason,
 `Finished. Waits until you merge #89`, the question of the alert session, or that the Pi session is closed. An agent that
@@ -1175,14 +1179,17 @@ task page, the **Status** filter and the order **By status** follow it.
 - **Text** is what a row says: any words with `{name}`, `{reason}` and `{time}`. The reason is a word or two, such
   as `CI` or `question`. One that is empty takes the punctuation before it along, so `{name} · {time}` is only the name
   while the time is unknown. Nothing is saved while a name is empty or the text has another placeholder.
+- **Click** is where a click on it in a row goes. **Where you can act** is described [above](#who-is-next). **Kitty tab** is
+  the task's own: it resumes the Pi session if that is closed, and opens the task page if there is none. **Task page**
+  always opens that.
 - **Show** hides a status in rows. The task page, the filter and the order still have it.
 - Under each status is what it shows for. Click one, such as **CI running**, to move it to another status.
 - Drag a handle, or press **↑/↓** on it, to change the order of **By status**.
 - **New status** adds one, up to 30. Deleting one asks where its situations go; the last one stays.
   **Restore default statuses…** brings back the shipped ones and deletes yours.
 
-Which situation counts, and where a click goes, is fixed: in another order, a status could be false. The tab
-lists both. Icons you chose for **Status** before this tab existed are kept. Once you change a status,
+Which situation counts is fixed: in another order, a status could be false. The tab lists the order, and where
+a click goes for each. Icons you chose for **Status** before this tab existed are kept. Once you change a status,
 older versions of Pinote cannot read `electron/state.json` and open read-only.
 
 An alert is listed only once the agent has finished its turn (needs pi-note 0.138.2+). Its menu lets you choose who
@@ -1194,7 +1201,7 @@ in Kitty first; a task without one is started.
 When the agent of a task with **Judge** on stops and its PRs are green, a separate model compares them
 with the task and decides whether it is finished. By default, Pinote only shows the verdict;
 [you choose what it may do about it](#what-pinote-may-do). The task's [status](#who-is-next)
-follows from it: **Your turn** when it is left to you, **Waiting** while Pinote acts on it, and **Review** once the task is
+follows from it: **Needs you** when it is left to you, **Waiting** while Pinote acts on it, and **Review** once the task is
 [Agent complete](#when-everything-is-merged), with the verdict and its reason on hover.
 A line on the task page shows them too, with what a finished task still waits for, such as **Waits until you merge #89**. The [judge log](#judge-log) shows
 how each verdict came about.
@@ -1479,7 +1486,7 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
-  If another task of its [chain](#task-chains) is in **Review** or **Your turn**, accepting one from its page, ring or
+  If another task of its [chain](#task-chains) is in **Review**, **Needs you** or **Your turn**, accepting one from its page, ring or
   action menu then opens that task's page, unless another page or dialog is open.
   With **Start next before review** on, the next step of its [chain](#task-chains) starts without waiting for you,
   if its own **Judge** is on. Other tasks in the same step must be done or Agent complete, too. A next task that
@@ -1728,7 +1735,7 @@ the task unless another Pi pane in the tab already holds it.
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Accept closes Pi | Off by default. Accepting a task in Electron, with **Accept & mark Done** or Multi-select's **Complete**, also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
-| Continue resumed sessions | Off by default: resuming a closed session leaves `continue` in Pi's editor. On: Pi sends it about a second after it opens, also for every session the toolbar's plug resumes. It stays a draft if a turn has started, the editor changed or another task was selected meanwhile; `~/.local/state/pinote/pi.log` says why. Nothing is sent where nothing would be drafted, such as with a waiting watcher alert or for an older session picked in **Resume in Kitty…**. Requires pi-note 0.171.0+ and, with an external backend, Pinote 0.141.0+; otherwise it is only drafted. |
+| Continue resumed sessions | Off by default: resuming a closed session leaves `continue` in Pi's editor. On: Pi sends it about a second after it opens, also for every session the toolbar's plug resumes. It stays a draft if a turn has started, the editor changed or another task was selected meanwhile; `~/.local/state/pinote/pi.log` says why. Nothing is sent where nothing would be drafted, such as with a waiting watcher alert or for an older session picked in **Resume in Kitty…**. With a [judge](#judge) verdict of **Needs you**, the session only gets the draft. Requires pi-note 0.171.0+ and, with an external backend, Pinote 0.141.0+; otherwise it is only drafted. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |

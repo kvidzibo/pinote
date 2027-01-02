@@ -9,7 +9,7 @@ export const SETTING_NOTES: Record<string, {
   first?: true;
 }> = {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
-  'actions/Status/#statuses': { changed: 'New statuses: Judging, while the judge reads a task, and Judge · waiting, while it has yet to. These tasks were Waiting before.' },
+  'actions/Status/#statuses': { changed: 'Click sets where a click on each status goes. New status: Needs you, when the judge leaves a task to you, which was Your turn before. Its click now goes to the Pi session with the question.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
