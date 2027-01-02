@@ -614,7 +614,7 @@ console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[ur
   app = await launchApp({ env });
   const locked = await app.firstWindow(); locked.on('pageerror',e=>errors.push(String(e)));
   await locked.getByRole('button',{name:'Settings',exact:true}).click();
-  for (const id of ['tags','templates','fields','actions','editor','window','data','kitty','watchers','phone']) {
+  for (const id of ['tags','templates','fields','actions','editor','window','usage','data','kitty','watchers','phone']) {
     await locked.locator(`#settings-tab-${id}`).click();
     await locked.locator(`#settings-pane-${id} .settings-footer p`).getByText(/^Read-only: changes cannot be saved\./).waitFor();
     if (id !== 'fields' && id !== 'watchers') continue;

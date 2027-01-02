@@ -4,6 +4,7 @@ import { caseFold, validate_text } from './compat.ts';
 import { jsonStringify } from './runtime.ts';
 import { NoteError, type SuggestedTask } from './store.ts';
 import { taskTitle } from '../../pi/task-title.ts';
+import { clean } from '../../pi/extension/clean.ts';
 import type { Accepted } from '../../pi/extension/local-store.ts';
 import { conversation, fitConversation, readConversation, type Message, type Run } from './task-summary.ts';
 
@@ -93,9 +94,9 @@ export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; rea
 /** Also without half characters, which a task cannot hold. */
 const shorten = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1).trimEnd() + '…' : text).replace(/\p{Cs}/gu, '');
 const line = (text: unknown) => typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
-/** What the judge accepts. The user must be able to see all of it, so none may be unusable or cut. */
+/** What the judge accepts. The user must be able to see all of it, so none may be unusable or cut, and its agent gets the same text. */
 function readAnswers(value: unknown): Accepted[] {
-  const answers = (Array.isArray(value) ? value : []).map(item => ({ question: line(item?.question), answer: line(item?.answer) }));
+  const answers = (Array.isArray(value) ? value : []).map(item => ({ question: clean(line(item?.question)), answer: clean(line(item?.answer)) }));
   if (answers.length > MAX_ANSWERS || answers.some(item => Object.values(item).some(text => !text || text.length > MAX_TEXT || /\p{Cs}/u.test(text)))) throw new Error('Unusable answers');
   return answers;
 }

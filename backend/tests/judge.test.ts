@@ -50,7 +50,7 @@ test('only a complete verdict is accepted', () => {
 
 test('what the agent recommends is accepted only if the user allows it, and always with its question', () => {
   const answer = { question: 'Update the docs?', answer: 'Yes, in this PR.' }, read = (answers: unknown, accepts = true, verdict = 'send_back') => parseVerdict(JSON.stringify({ verdict, reason: 'x', to_read: false, answers }), [], accepts).answers;
-  assert.deepEqual(read([{ question: ' Update\nthe docs? ', answer: answer.answer }]), [answer]);
+  assert.deepEqual(read([{ question: ' Update\nthe \u202edocs?\u202c ', answer: answer.answer }]), [answer]);
   for (const none of [read([answer], false), read([answer], true, 'needs_user'), read([answer], true, 'finished'), read([]), read(undefined)]) assert.equal(none, undefined);
   // The user could not see all that was accepted.
   for (const wrong of [[answer, { question: 'And the tests?' }], ['yes'], Array(11).fill(answer), [{ ...answer, answer: 'Yes. '.repeat(250) + 'Only on staging.' }]]) assert.throws(() => read(wrong), /unusable answer/);

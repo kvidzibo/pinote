@@ -18,7 +18,7 @@ const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pin
 for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','KITTY_LISTEN_ON','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name],{recursive:true,mode:0o700});
 const saved = join(env.XDG_DATA_HOME,'pinote/electron');
-await mkdir(saved,{recursive:true}); await writeFile(join(saved,'window.json'),JSON.stringify({width:880,height:900}));
+await mkdir(saved,{recursive:true}); await writeFile(join(saved,'window.json'),JSON.stringify({width:880,height:900,usageProviders:['Claude']}));
 const initial = initialState(); initial.toolbar.hidden = initial.toolbar.hidden.filter(id => !['settings','archive','usage','commands','later','find','collapse'].includes(id));
 await writeFile(join(saved,'state.json'),JSON.stringify({...initial,composerStartAsMarkdown:true,draft:'# '}),{mode:0o600});
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);

@@ -9,6 +9,7 @@ export const SETTING_NOTES: Record<string, {
   first?: true;
 }> = {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
+  'actions/Status/#statuses': { changed: 'New statuses: Judging, while the judge reads a task, and Judge · waiting, while it has yet to. These tasks were Waiting before.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
@@ -17,5 +18,6 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
   'window/Sort tasks': { changed: 'In-progress tasks now have their own order. By status was Your turn first, and follows the order of Actions → Status.' },
-  'window/Usage limit shows': { changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
+  'usage/Usage limit': { was: 'window/Usage limit', changed: 'Moved here from Window. It shows once a provider above is on.' },
+  'usage/Usage limit shows': { was: 'window/Usage limit shows', changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
 };

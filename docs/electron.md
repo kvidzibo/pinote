@@ -172,7 +172,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   changed first**, which counts edits, tag changes, starts, due reminders and agent
   updates. An order saved before they were separate applies to both. **In progress** adds:
   - **By status** (**Your turn first** before): in the order of [your statuses](#your-own-statuses), as shipped
-    **Your turn**, **Review**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
+    **Your turn**, **Review**, **Judging**, **Judge · waiting**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
@@ -217,7 +217,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
-**Editor**, **Window** and **Data** for the app, and **Pi**, **Watchers**
+**Editor**, **Window**, **Usage** and **Data** for the app, and **Pi**, **Watchers**
 and **Phone** for what Pinote connects to. In narrow windows the sidebar
 shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
@@ -1036,12 +1036,15 @@ on the task's last line or set as Start command:
 
 ### Usage
 
-Click the toolbar gauge or **Menu → Usage** and select **Claude** or **Codex**. Electron remembers
+Turn on **Claude**, **Codex** or both in **Settings → Usage**. Both are off at first, also after an
+update: then Pinote reads no usage, and the toolbar gauge and the limit at the top of the window are hidden.
+
+Click the toolbar gauge or **Menu → Usage**. With both on, select one there. Electron remembers
 the selection. Each available limit has a tank, shortest first. Solid is used, faint is the forecast
 at reset. Yellow means close to the limit, red with `!` that it runs out before reset, red with a bar
 that it is reached. A dashed outline means a reading is missing or stale.
 
-**Settings → Window → Usage limit** shows the shortest available limit at the top of the window:
+**Settings → Usage → Usage limit** shows the shortest available limit at the top of the window:
 always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with
 a filter) leave it out. **Usage limit shows** sets what follows the used share:
 
@@ -1053,7 +1056,7 @@ a filter) leave it out. **Usage limit shows** sets what follows the used share:
   and on the Usage page. 5 to 300, 30 by default. Another value needs backend 0.110.0+
   if you use an external one, as do the models.
 
-These options are saved as `limitContent` in `window.json` in Electron's data directory.
+Usage settings are saved in `window.json` in Electron's data directory.
 
 **Account limits** come from the provider. The forecast projects the current pace until reset.
 The safe pace would use exactly the remaining allowance. Use on other devices can count against
@@ -1121,7 +1124,9 @@ These are the shipped statuses. You can [change them](#your-own-statuses).
 | --- | --- |
 | **Your turn · 12m** (amber) | The alert session asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
 | **Review** (green) | The [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
-| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, or an alert that an agent gets |
+| **Judging** (blue) | The [judge](#judge) reads it now |
+| **Judge · waiting** (grey) | It comes next, or the judge waits for its usage limit or its next try |
+| **Waiting** (grey) | Something comes by itself: PR checks, a merge or another step of Pinote, or an alert that an agent gets |
 | **Working · 4m** (blue) | Its agent or the alert session works on it |
 
 The first of these that is true counts:
@@ -1152,7 +1157,7 @@ just stopped, without an alert or a verdict, has no line. **Reason** in **Settin
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
 and the time. A status of yours without a time, such as **Review**, keeps its words. A full row leaves out the words where you have
-nothing to do, as in **Working** and **Waiting**. An agent whose turn ended while a
+nothing to do, as in **Working**, **Judging** and **Waiting**. An agent whose turn ended while a
 [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
 counts as working (pi-note 0.147.1+). Hide the status in **Settings → Actions**. The **Status** filter in the
 tag filter applies to both lists and resets on restart.
@@ -1170,7 +1175,7 @@ task page, the **Status** filter and the order **By status** follow it.
 - Under each status is what it shows for. Click one, such as **CI running**, to move it to another status.
 - Drag a handle, or press **↑/↓** on it, to change the order of **By status**.
 - **New status** adds one, up to 30. Deleting one asks where its situations go; the last one stays.
-  **Restore default statuses…** brings back the four shipped ones and deletes yours.
+  **Restore default statuses…** brings back the shipped ones and deletes yours.
 
 Which situation counts, and where a click goes, is fixed: in another order, a status could be false. The tab
 lists both. Icons you chose for **Status** before this tab existed are kept. Once you change a status,
@@ -1313,7 +1318,8 @@ The judge, a model, decides which questions these are, and can be wrong. The age
 Agent complete, and in the archive. It lists only what
 the agent was told. The [judge log](#judge-log) has the message to the agent.
 
-Each time counts as one of **Most send-backs**. Questions from before you turned it on stay yours. Turning it off takes back
+Each time counts as one of **Most send-backs**. It counts for verdicts from after you turned it on, also about a question
+asked before. Turning it off takes back
 answers the agent has not got yet.
 
 Needs pi-note 0.167.0+ in the task's session: an older one doesn't take the answers, and the task **Needs you**. With an external

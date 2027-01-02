@@ -14,7 +14,9 @@ const TABLE = {
   complete: { label: 'Ready for review', reason: 'finished', yours: true, opens: ['page'] },
   'fix-queued': { label: 'Alert fix queued', reason: 'fix queued', opens: ['alert', 'session'] },
   ci: { label: 'CI running', reason: 'CI', opens: ['kitty'] },
-  judge: { label: 'Judge or merge pending', reason: 'judge', opens: ['kitty', 'page'] },
+  judging: { label: 'Judge reads it', reason: 'reading', opens: ['kitty', 'page'] },
+  'judge-next': { label: 'Waits for the judge', reason: 'waiting', opens: ['kitty', 'page'] },
+  judge: { label: 'Merge or other step pending', reason: 'finishing', opens: ['kitty', 'page'] },
   closed: { label: 'Session closed', reason: 'session closed', yours: true, opens: ['resume'] },
   stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty'] },
 } satisfies Record<string, SituationInfo>;
@@ -34,16 +36,23 @@ export const STATUS_LIMITS = { count: 30, name: 64, text: 64 } as const;
 export const defaultStatuses = (): TaskStatus[] => [
   { id: 'turn', name: 'Your turn', text: '{name} · {time}', icon: 'message-square', color: 'amber', on: ['asks', 'fix', 'needs-you', 'closed', 'stopped'] },
   { id: 'review', name: 'Review', text: '{name}', icon: 'eye', color: 'green', on: ['complete'] },
+  { id: 'judging', name: 'Judging', text: '{name}', icon: 'gavel', color: 'blue', on: ['judging'] },
+  { id: 'judge', name: 'Judge · waiting', text: '{name}', icon: 'gavel', color: 'grey', on: ['judge-next'] },
   { id: 'wait', name: 'Waiting', text: '{name}', icon: 'clock', color: 'grey', on: ['ci', 'judge', 'fix-queued'] },
   { id: 'work', name: 'Working', text: '{name} · {time}', icon: 'orbit', color: 'blue', on: ['works', 'fixing'] },
 ];
 export const newStatus = (id: string): TaskStatus => ({ id, name: 'New status', text: '{name}', icon: 'flag', color: 'red', on: [] });
-/** The statuses in use: a situation that no saved one has joins its default status, or the first one. */
+/** The statuses in use. A situation that no saved one has is newer than the list: it joins its default status, which is added if it is missing too. */
 export function taskStatuses(saved?: readonly TaskStatus[]): TaskStatus[] {
   const usual = defaultStatuses();
   if (!saved?.length) return usual;
   const list = saved.map(status => ({ ...status, on: [...status.on] })), known = new Set(list.flatMap(({ on }) => on));
-  for (const { id, on } of usual) for (const situation of on) if (!known.has(situation)) (list.find(status => status.id === id) ?? list[0]).on.push(situation);
+  for (const [at, status] of usual.entries()) {
+    const on = status.on.filter(situation => !known.has(situation)), own = list.find(({ id }) => id === status.id);
+    if (!on.length) continue;
+    // A full list takes no other one: the status for what Pinote does next then has it, as you are not the one to act.
+    if (own || list.length >= STATUS_LIMITS.count) (own ?? list.find(({ on }) => on.includes('judge')) ?? list[0]).on.push(...on); else list.splice(at, 0, { ...status, on });
+  }
   return list;
 }
 export const statusFor = (situation: Situation, list: readonly TaskStatus[]): TaskStatus => list.find(({ on }) => on.includes(situation))!;
@@ -132,7 +141,7 @@ export function situationOf({ complete, running, finished, outlook = { task: 0 }
     if (alert) return is('fix-queued', 'alert', alert.since ?? stopped);
     if (outlook.fixed) return is('fix-queued', 'session', stopped);
     if (outlook.checks) return is('ci', 'kitty', stopped);
-    if (next) return is('judge', current ? 'page' : 'kitty', stopped);
+    if (next) return is(next.judge === 'reads' ? 'judging' : next.judge ? 'judge-next' : 'judge', current ? 'page' : 'kitty', stopped);
   }
   if (closed && (stopped !== undefined || outlook.used)) return is('closed', 'resume', stopped);
   return stopped === undefined ? undefined : is('stopped', 'kitty', stopped);

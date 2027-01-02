@@ -39,7 +39,8 @@ export type TaskOutlook = { task: number;
   /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
   /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
   /** The judge reads the task after those checks. */ reads?: true;
-  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way. */ next?: { why: string; until?: number; short?: string; now?: true };
+  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way.
+   * `judge`: it is the judge's turn, which reads the task now or has yet to. */ next?: { why: string; judge?: 'reads' | 'waits'; until?: number; short?: string; now?: true };
   /** Why the current verdict is left to you. */ left?: string;
   /** The judge failed too often. */ gaveUp?: true };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
@@ -190,7 +191,7 @@ const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural
   'letter-a-triple-plus-crown','letter-o-triple-plus-crown','letter-a-triple-plus-stepped','letter-o-triple-plus-stepped',
   'letter-a-triple-plus-pulse','letter-o-triple-plus-pulse','letter-a-triple-plus-inline','letter-o-triple-plus-inline'];
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
-export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
+export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','gavel','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
   'chip-sparkle','neural-net','bubble-sparkle','model-badge','pi-child',
   'north-star','open-book','geometric-a','geometric-o','ringed-planet','record','shooting-star','crown',
@@ -579,7 +580,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export const CHANGES = -1;
 /** Older versions also saved answers to an assigned agent, as `reply`. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
-export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'usage', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand; launchJudge?: true };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
@@ -800,6 +801,9 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
+/** Whose usage can be read and shown. None is, until it is turned on. */
+export const USAGE_PROVIDERS = ['Claude', 'Codex'] as const;
+export type UsageProvider = typeof USAGE_PROVIDERS[number];
 /** When the selected limit shows at the top of the window. The first is the default. */
 export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
 export type LimitStrip = typeof LIMIT_STRIPS[number];
@@ -818,7 +822,13 @@ export function limitContent(value: unknown): LimitContent | null {
   if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !validLimitMinutes(minutes)) return null;
   return { show: LIMIT_PARTS.filter(part => show.includes(part)), models: models!, minutes: minutes! };
 }
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; limitContent: LimitContent; current: { x: number; y: number; width: number; height: number } };
+/** Kept in window.json under these names. */
+export type UsageSettings = { usageProviders: UsageProvider[]; limitStrip: LimitStrip; limitContent: LimitContent };
+export const DEFAULT_USAGE_SETTINGS: UsageSettings = { usageProviders: [], limitStrip: 'red', limitContent: DEFAULT_LIMIT_CONTENT };
+/** The providers in order, or null when they are invalid. */
+export const usageProviders = (value: unknown): UsageProvider[] | null =>
+  Array.isArray(value) && value.every(provider => USAGE_PROVIDERS.includes(provider)) ? USAGE_PROVIDERS.filter(provider => value.includes(provider)) : null;
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -851,7 +861,7 @@ export type PiPrompt = { name: string; hint: string };
 export type PinoteApi = BackendApi & {
   piPromptNames(): Promise<string[]>;
   piPrompts(): Promise<PiPrompt[]>;
-  usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;
+  usage(provider: UsageProvider): Promise<Result<ClaudeUsage | Usage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */
   rememberPrompts(names: string[]): Promise<void>;
@@ -883,7 +893,8 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip, limitContent: LimitContent): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
+  usageSettings(): Promise<UsageSettings>; saveUsageSettings(settings: UsageSettings): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */
