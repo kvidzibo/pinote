@@ -1444,6 +1444,8 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
+  If another task of its [chain](#task-chains) is in **Review** or **Your turn**, accepting one from its page, ring or
+  action menu then opens that task's page, unless another page or dialog is open.
   With **Start next before review** on, the next step of its [chain](#task-chains) starts without waiting for you,
   if its own **Judge** is on. Other tasks in the same step must be done or Agent complete, too. A next task that
   did not start waits for **Start next**. Requesting changes later does not stop the tasks already started.

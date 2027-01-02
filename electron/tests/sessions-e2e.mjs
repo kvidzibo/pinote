@@ -256,6 +256,20 @@ try {
       await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it'); assert.equal(call('snapshot',{view:'active'}).notes.filter(({text})=>text===`From the ring\n\nIt was ticked.\n\nFollow-up of #${id}: Accept me`).length,closesPi ? 1 : 0);
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
     }
+    // Accepting a task in a chain opens the next one that waits for the user, past one that does not.
+    const [accepted, notStarted, nextUp] = ['Accept first','Not started','Review next'].map(text=>call('add',{text,tag:'work'}).id); call('save_chain',{steps:[[accepted],[notStarted],[nextUp]]});
+    for (const id of [accepted,nextUp]) note('agent','start',String(id),'--expected-updated-at',note('agent','get',String(id)).updated_at);
+    startedEarlier();
+    for (const id of [accepted,nextUp]) {
+      const run = `chain-${id}`;
+      const { notes, starts } = call('snapshot',{view:'active'}), { tag, text, agent_notes } = notes.find(note=>note.id===id), now = Date.now(), content = judgedContent({started:starts[id],tag,text,agent_notes});
+      await record({id:run,task:id,file,started:now-2000,finished:now-1000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,id,run); return true; },'The stop is recorded');
+      await until(async()=>LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:'Nothing is left.',model:'example/org/astra',thinking:'low',usd:0.01,commits:{}},content),'The verdict is recorded');
+      await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await page.locator(`.task-row.progress[data-id="${id}"] .task-status[data-status=review]`).waitFor();
+    }
+    await page.locator(`.task-row[data-id="${accepted}"] .task-status`).click(); await pane.getByText(`#${accepted}`,{exact:true}).waitFor(); await accepts('').click();
+    await pane.getByText(`#${nextUp}`,{exact:true}).waitFor(); assert.equal(note('agent','get',String(accepted)).state,'done'); await shot('accept-opens-next');
+    await accepts('').click(); await pane.waitFor({state:'detached'}); await page.waitForTimeout(500); assert.equal(await pane.count(),0,'Nothing else waits'); call('transition',{id:notStarted,revision:note('agent','get',String(notStarted)).updated_at,state:'active',action:'done'});
   }
   // A started task whose Pi is gone is your turn, and a click resumes its last session without asking which.
   const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);
