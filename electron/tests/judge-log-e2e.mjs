@@ -32,10 +32,10 @@ const gate = name => { while (!fs.existsSync(join(root,name))) Atomics.wait(new 
 const part = (type, delta) => say({ type:'message_update', assistantMessageEvent:{ type, delta } });
 fs.appendFileSync(file, JSON.stringify({ type:'session', version:3, id }) + '\\n'); say({ type:'session', version:3, id });
 save({ role:'system', content:'', sections:{ preamble:args[args.indexOf('--system-prompt')+1] } }); save({ role:'user', content:[{ type:'text', text:input }] });
-if (input.includes('Rotate')) process.exit(1);
+if (JSON.parse(input).task.startsWith('Rotate')) process.exit(1);
 say({ type:'message_start', message:{ role:'assistant' } });
 gate('think'); part('thinking_start'); part('thinking_delta','The task asks for a progress bar. '); gate('think-more'); part('thinking_delta','The agent says that it is there.');
-gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","to_read":false,"follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
+gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","to_read":false,"worth_knowing":["Uploads over 2 GB show no progress."],"follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
 const message = { role:'assistant', stopReason:'stop', usage:{ input:2300, output:142, cacheRead:10, cacheWrite:0, cost:{ total:0.015 } }, content:[{ type:'thinking', thinking:'The task asks for a progress bar. The agent says that it is there.' }, { type:'text', text }] };
 save(message); say({ type:'message_end', message });
 `,{mode:0o700});
@@ -55,8 +55,8 @@ const stop = (run, task, finished) => { LocalStore.recordRun(database,{id:run,ta
 const change = (sql, ...values) => { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare(sql).run(...values); db.close(); };
 const about = task => { const db = new DatabaseSync(database), row = db.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=?`).get(task); db.close(); return judgedContent({...row,agent_notes:JSON.parse(row.agent_notes)}); };
 /** A verdict from before, `at` a time; as a logged try unless `steps` is missing. */
-const judged = (run, task, at, verdict, reason, commits = {}, steps, answers) => {
-  stop(run,task,at-5000); assert.ok(LocalStore.recordVerdict(database,task,run,{verdict,reason,model:'example/large',thinking:'low',usd:0.015,commits,answers},'')); change('UPDATE task_verdicts SET at=? WHERE run=?',at,run); change('UPDATE verdict_acts SET content=? WHERE run=?',about(task),run);
+const judged = (run, task, at, verdict, reason, commits = {}, steps, answers, worthKnowing) => {
+  stop(run,task,at-5000); assert.ok(LocalStore.recordVerdict(database,task,run,{verdict,reason,model:'example/large',thinking:'low',usd:0.015,commits,answers,worthKnowing},'')); change('UPDATE task_verdicts SET at=? WHERE run=?',at,run); change('UPDATE verdict_acts SET content=? WHERE run=?',about(task),run);
   if (steps) LocalStore.saveTry(database,{run,task,stopped:at-5000,started:at-4000,ended:at+10,model:'example/large',thinking:'low',usd:0.015,session:null,verdict,reason,failure:null,
     steps:[{at:at-4000,step:'checked',prs:Object.keys(commits).map(url=>({url,state:'open',checks:'passed'})),worktrees:[{path:'/tmp/wt-app-415',merged:false}]},{at:at-3000,step:'sent'},{at,step:'answered',verdict,why:reason},...steps]});
 };
@@ -69,7 +69,8 @@ change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-20*minute+1000,n
 const docs = {question:'Update the docs in the same PR?',answer:'Yes, as docs/uploads.md still says that nothing is retried.'};
 judged('asked',retry,now-12*minute,'send_back','The agent asks about the docs and recommends to update them.',{[url]:head},[{at:now-12*minute+1000,step:'sent_back',count:2,of:3,why:'open',asks:true,answers:[docs]}],[docs]);
 change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-12*minute+1000,now-12*minute+3000,'asked');
-judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[]);
+const known = ['After the merge, restart the upload server.','It also ends uploads over 2 GB, see https://example.com/limits.'];
+judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[],undefined,known);
 
 let app, page, passed = false; const errors = [];
 try {
@@ -90,7 +91,7 @@ try {
   const back = row('Retry failed').nth(2); await open(back);
   assert.deepEqual(await back.locator('.judge-step').allTextContents(),['Agent stopped','Pinote checked its work','Sent to the judge · large · low thinking','Judge answered: Agent can go on','Pinote sent the agent back · 1 of 3','Agent went on · in its open Pi session']);
   await back.getByRole('button',{name:'Message to the agent',exact:true}).click(); assert.match(await back.getByRole('region',{name:'Message to the agent',exact:true}).textContent(),/The test that the task asks for is missing\./);
-  await asked.getByRole('button',{name:/^Show the judgement at/}).click(); await row('Retry failed').first().getByText('Judge answered: Finished').waitFor(); await shot('judge-log-history');
+  await asked.getByRole('button',{name:/^Show the judgement at/}).click(); await row('Retry failed').first().getByText('Judge answered: Finished').waitFor(); assert.match(await row('Retry failed').first().locator('.judge-steps, ol').first().textContent(),/Worth knowing.*restart the upload server/); await shot('judge-log-history');
   const before = row('Compare queue'); await open(before); await before.getByText('Judged before sessions were saved').waitFor();
   const search = log.getByRole('searchbox',{name:'Find in judge log',exact:true});
   await search.fill('choose a lib'); assert.deepEqual(await groups(),['Yesterday · 1']); await search.fill('');
@@ -115,7 +116,7 @@ try {
   assert.match(await going.locator('footer').textContent(),/^Pi session 0199f3c2-7d1e-7a40 · 2,310 tokens in, 142 out · \$0\.015$/); assert.equal(await going.locator('.judge-message').count(),2,'What was open stays open');
   await going.getByText('Pinote marked the task Done').waitFor(); await shot('judge-log-done');
   // It completed the task, so what it ticked is a task now.
-  assert.deepEqual((await going.locator('.judge-step').allTextContents()).slice(-4),['Judge answered: Finished','Judge suggested follow-ups · 1 of 2 ticked','Pinote created a follow-up · as its task was done','Pinote marked the task Done']);
+  assert.deepEqual((await going.locator('.judge-step').allTextContents()).slice(-5),['Judge answered: Finished','Worth knowing','Judge suggested follow-ups · 1 of 2 ticked','Pinote created a follow-up · as its task was done','Pinote marked the task Done']);
   await going.getByText('☐ Add a sound').waitFor(); await page.keyboard.press('Escape'); await page.locator('.task-row',{hasText:'Show the speed'}).waitFor(); assert.equal(await page.locator('.task-row',{hasText:'Add a sound'}).count(),0);
   await page.getByRole('button',{name:'Judge log',exact:true}).click(); await going.getByRole('button',{name:'Show details',exact:true}).click(); await going.locator('footer').waitFor();
   await going.getByRole('button',{name:'Copy session path',exact:true}).click(); const path = await app.evaluate(({clipboard})=>clipboard.readText());
@@ -136,10 +137,10 @@ try {
   // What was accepted for the user is there when they review the task, and once it is done.
   assert.ok(LocalStore.finish(database,retry,'second',about(retry),[{url,checks:'passed'}],()=>true,true)); const accepted = page.getByRole('region',{name:'Accepted for you',exact:true}), review = page.locator('.review-page');
   await page.locator(`.task-row[data-id="${retry}"] .task-status[data-status=review]`).click(); await accepted.waitFor(); assert.equal(await review.locator('.judge-card').count(),2);
-  assert.match(await accepted.textContent(),/^Accepted for you.*Update the docs in the same PR\?Yes, as docs\/uploads\.md still says that nothing is retried\.$/); await accepted.scrollIntoViewIfNeeded(); await shot('judge-accepted');
+  assert.match(await accepted.textContent(),/^Accepted for you.*Update the docs in the same PR\?Yes, as docs\/uploads\.md still says that nothing is retried\.$/); assert.match(await review.locator('.judge-card').first().textContent(),/has the retry and its test\..*Worth knowingAfter the merge, restart the upload server\.It also/); await accepted.scrollIntoViewIfNeeded(); await shot('judge-accepted');
   await page.keyboard.press('Escape'); await review.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^Archive/}).click(); const archived = page.getByRole('dialog',{name:'Archive',exact:true}); await archived.locator(`[data-task="${live}"]`).getByRole('button',{name:'Show details',exact:true}).click();
-  await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.locator('.judge-facts').getByText('Uploads over 2 GB show no progress.').waitFor(); await shot('judge-known-archive'); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await page.locator(`.task-row[data-id="${compare}"] .task-title`).click(); await page.locator('.review-page').getByRole('button',{name:'Show in Judge log',exact:true}).click();
   await before.getByText('Judged before sessions were saved').waitFor();
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(400,700)); await page.waitForFunction(()=>innerWidth===400); await says(last,/^Last Not judged$/); await shot('judge-log-narrow');

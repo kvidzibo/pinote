@@ -382,6 +382,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         if (result.failure === undefined) {
           log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} ` +
             (result.model ? `by ${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'without a model: too long for it') +
+            (result.worthKnowing ? `; ${result.worthKnowing.length} worth knowing` : '') +
             (result.followUps ? `; suggested follow-ups ${result.followUps.map(({ id, ticked }) => id + (ticked ? ' (ticked)' : '')).join(', ')}` : ''));
           continue;
         }

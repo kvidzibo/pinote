@@ -75,7 +75,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.141.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.142.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -329,6 +329,10 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
     assert.deepEqual(LocalStore.openVerdicts(paths.database, [id])[0].answers, expected, name); assert.equal(readFileSync(asked, 'utf8').includes('lets the app accept'), !!expected);
   }
 
+  // Once its agent was told, the judge knows that too.
+  const takes = new DatabaseSync(paths.database + '.local.db'); takes.prepare("UPDATE verdict_acts SET taken=1 WHERE run='asks'").run(); takes.close(); reply('Updated.', 2450); run('told', 2400, 2500); LocalStore.recordStop(paths.database, id, 'told');
+  await judge('told'); assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!).accepted_answers, [accepted]); assert.equal(input.accepted_answers, undefined);
+
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
   { const { reason, ...rest } = await judge('two', [open]); assert.deepEqual(rest, { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null }); assert.match(reason, /characters/); }
@@ -433,17 +437,18 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   const accepted = { question: 'Update the docs?', answer: 'Yes.' }, told = async (view: string) => (await call('snapshot', { view })).accepted?.[number]?.map(({ at, ...rest }: any) => (assert.ok(at > 0), rest));
   const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {}, ...(outcome === 'send_back' && { answers: [accepted] }) }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {}, ...(outcome === 'send_back' ? { answers: [accepted] } : { worthKnowing: ['Old files stay.'] }) }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   // One that another commit outdated still counts.
   const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one'); assert.equal(await told('active'), undefined, 'Its agent was not told yet');
   assert.deepEqual(LocalStore.takeSentBack(paths.database, number, file)?.answers, [accepted]); assert.deepEqual(await told('active'), [accepted]); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
+  { const { verdicts, worthKnowing } = await call('snapshot', { view: 'active' }); assert.ok(!('worthKnowing' in verdicts[number])); assert.deepEqual(worthKnowing, { [number]: ['Old files stay.'] }); }
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
   assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);
   const archive = async () => (await call('snapshot', { view: 'archive' })).finishedTasks?.[number], unchecked = async () => (await call('snapshot', { view: 'active' })).unchecked;
   store.transition(next, 'start');
-  const shown = await archive(); assert.deepEqual(await told('archive'), [accepted]);
+  const shown = await archive(); assert.deepEqual(await told('archive'), [accepted]); assert.deepEqual((await call('snapshot', { view: 'archive' })).worthKnowing, { [number]: ['Old files stay.'] });
   assert.deepEqual({ ...shown, sent: shown.sent.map((sent: any) => sent.reason) }, { run: 'two', reason: 'finished', model: 'x/large', thinking: 'low', usd: 0.02, verdicts: 2, checked: false, prs, sent: ['send_back'], session: 'open',
     followUps: [{ id: Number(follow), title: 'Later', state: 'active' }], next: [{ id: Number(next), title: 'Next', state: 'in_progress' }] });
   const check = (checked: boolean) => call('judge_check', { id: number, run: 'two', checked });
@@ -480,7 +485,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   LocalStore.openTask(paths.database, session, file, number);
   const finished = (run: string, at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' }, worthKnowing: [run] }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   const now = Date.now(); finished('one', now);
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
@@ -505,7 +510,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   assert.deepEqual(LocalStore.requestedChanges(paths.database, file, number), { task: number, text: 'Fix it' }); assert.equal(await active(), undefined); assert.equal((await change()).error.code, 'conflict');
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
-  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
+  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked, archive.worthKnowing], [undefined, undefined, { [number]: ['two'] }]);
 });
 
 test('an answer to what the judge left to the user goes to its session once, and says why it cannot', async t => {
@@ -571,7 +576,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // What exists already is neither asked for nor suggested again.
   const later = { title: 'Delete old exports', text: 'They hold addresses.', important: true }, idea = { title: 'Export as XLSX', text: 'Dates keep their format.', important: false };
   says({ follow_ups: [later, { title: 'rotate LOGS', text: 'x', important: true }, idea] }); const first = await judged();
-  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, ['# Rotate logs']); assert.equal(input().previous_follow_ups, undefined);
+  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, [{ title: '# Rotate logs', tag: 'work' }, { title: 'Elsewhere', tag: null }]); assert.equal(input().tag, 'work'); assert.equal(input().previous_follow_ups, undefined);
   assert.equal(await suggested(), undefined, 'Not before it waits for the user'); assert.ok((await done(first.run, true)).changed);
   assert.deepEqual(await ticks(), [[later.title, true], [idea.title, false]]);
   assert.ok(await tick(later.title, false, first.run)); assert.ok(await tick(idea.title, true, first.run)); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'Kept by a refresh');
@@ -644,6 +649,12 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   mkdirSync(files); writeFileSync(join(files, 'goal.png'), png(4)); writeFileSync(join(files, 'page.html'), '<p>'); undo(); const shown = `${block('Show more')}\n![Goal](${files}/goal.png)\n[page](${files}/page.html)`;
   says({ to_read: true, follow_ups: [short('Show more')] }); assert.ok((await done((await judged({}, shown)).run, true)).changed); assert.deepEqual(await given(), [[['goal.png', undefined], ['page.html', 'Only PNG, JPEG, GIF and WebP images are supported']]]);
   assert.ok(!store.prune_images([]).includes(hash(png(4)))); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
+
+  // With very many newer tasks elsewhere, the judge no longer sees one of the same tag, but its title is still not suggested again.
+  if (store.get(id).state !== 'in_progress') undo();
+  for (let i = 0; i < 300; i++) store.add(`Elsewhere ${i}`);
+  says({ follow_ups: [{ title: 'rotate LOGS', text: 'x', important: true }] }); const crowded = await judged(); assert.equal(crowded.verdict, 'finished'); assert.equal(crowded.followUps, undefined);
+  assert.equal(input().open_tasks.length, 300); assert.ok(!input().open_tasks.some(({ title }: any) => title === '# Rotate logs'));
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {
