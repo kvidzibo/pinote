@@ -18,7 +18,7 @@ const TABLE = {
   'judge-next': { label: 'Waits for the judge', reason: 'waiting', opens: ['kitty', 'page'] },
   judge: { label: 'Merge or other step pending', reason: 'finishing', opens: ['kitty', 'page'] },
   closed: { label: 'Session closed', reason: 'session closed', yours: true, opens: ['resume'] },
-  stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty'] },
+  stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty', 'resume', 'page'] },
 } satisfies Record<string, SituationInfo>;
 export type Situation = keyof typeof TABLE;
 export const SITUATIONS: Record<Situation, SituationInfo> = TABLE;
@@ -113,6 +113,8 @@ export function statusText({ name, text }: Pick<TaskStatus, 'name' | 'text'>, re
 export type StatusFacts = {
   /** The judge found it finished, and it waits for you as Agent complete. */
   complete?: boolean;
+  /** Its verdict was only asked for, with Judge off or for a READ ONLY task: the status stays that of a stopped agent. */
+  advised?: boolean;
   /** When its agent's run now began, and when the last one ended. */
   running?: number; finished?: number;
   /** Nothing until the main process knows it: a stopped task then has no status yet. */
@@ -140,7 +142,7 @@ export function opensFor({ opens }: Situated, status: Pick<TaskStatus, 'click'>,
 }
 
 /** The one situation of a task: the first that is true counts. */
-export function situationOf({ complete, running, finished, outlook = { task: 0 }, verdict, alert, closed, open, asked }: StatusFacts): Situated | undefined {
+export function situationOf({ complete, advised, running, finished, outlook = { task: 0 }, verdict, alert, closed, open, asked }: StatusFacts): Situated | undefined {
   const { stopped, touched, next, left } = outlook, session = alert?.session?.state, current = stopped !== undefined && verdict && !verdict.outdated ? verdict : undefined;
   const is = (situation: Situation, opens: Opens, since?: number): Situated => ({ situation, opens, ...(since !== undefined && { since }) });
   const works = running ?? outlook.works;
@@ -153,7 +155,7 @@ export function situationOf({ complete, running, finished, outlook = { task: 0 }
   // Something needs you.
   if (alert && !inHand(alert)) return is('fix', 'alert', alert.since ?? stopped ?? finished);
   // The judge's question is answered in its session, if that is known. Any other verdict left to you is about what Pinote may do.
-  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', current?.verdict === 'needs_user' && asked ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
+  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is(advised ? 'stopped' : 'needs-you', current?.verdict === 'needs_user' && asked ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
   if (complete) return is('complete', 'page', finished);
   // Something comes by itself, unless you typed since the stop: Pinote then does nothing.
   if (!touched) {

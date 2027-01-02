@@ -43,7 +43,10 @@ export type TaskOutlook = { task: number;
   /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way.
    * `judge`: it is the judge's turn, which reads the task now or has yet to. */ next?: { why: string; judge?: 'reads' | 'waits'; until?: number; short?: string; now?: true };
   /** Why the current verdict is left to you. */ left?: string;
-  /** The judge failed too often. */ gaveUp?: true };
+  /** The judge failed too often. */ gaveUp?: true;
+  /** The user asked for a check that gave no verdict yet: of this stop or the next one. */ asked?: true;
+  /** Its PRs are not green yet, so a check would wait. */ held?: true;
+  /** Why a task gets no verdict for this stop: its agent was interrupted, or the task changed since the verdict. */ missed?: 'interrupted' | 'changed' };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
@@ -51,7 +54,7 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, Omit<FollowUp, 'files'>[]>; /** The files those bring, by suggestion. */ suggestedFiles?: Record<number, FollowUp['files']>; /** The judge's "Needs you" that can be answered. */ questions?: Record<number, OpenQuestion>; /** Tasks with text the user sent that no session has taken yet. */ untaken?: number[]; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; /** What the judge accepted for the user, oldest first. */ accepted?: Record<number, (Accepted & { at: number })[]>; /** What agents disclosed about tasks the judge finished. */ worthKnowing?: Record<number, string[]>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open, once for each. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete, and for those of `advised`. */ suggested?: Record<number, Omit<FollowUp, 'files'>[]>; /** The files those bring, by suggestion. */ suggestedFiles?: Record<number, FollowUp['files']>; /** Tasks whose verdict the user asked for with Judge off, or although they are READ ONLY, by the run it is about. */ advised?: Record<number, string>; /** The judge's "Needs you" that can be answered. */ questions?: Record<number, OpenQuestion>; /** Tasks with text the user sent that no session has taken yet. */ untaken?: number[]; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; /** What the judge accepted for the user, oldest first. */ accepted?: Record<number, (Accepted & { at: number })[]>; /** What agents disclosed about tasks the judge finished. */ worthKnowing?: Record<number, string[]>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open, once for each. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs' | 'worthKnowing'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
@@ -601,6 +604,8 @@ export function judgeSource({ judgeModel, judgeOff, launchJudge, taskLaunch }: P
   const own = taskLaunch?.[task.id], choice = own?.created === task.created_at ? own.options.launchJudge : undefined;
   return choice === undefined ? launchJudge && 'default' : choice ? 'own' : undefined;
 }
+/** Why Pinote does nothing about a verdict, also once its PRs are merged. */
+export const OLDER_PI = 'its session ran an older pi-note';
 /** Tasks that ask for an answer on a line of their own or in front of the title are never judged. */
 export const judgeable = ({ text }: { text: string }) => !/^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
 export const TASK_LAUNCH_LIMIT = 5000;
@@ -946,6 +951,8 @@ export type PinoteApi = BackendApi & {
   onNotice(callback: (text: string) => void): void;
   /** The stopped agents that are judged now or next. */
   judgeNow(): Promise<JudgeNow[]>;
+  /** Asks for one check of a task's last stop, or the next one, or takes that back. */
+  judgeOnce(id: number, on: boolean): Promise<void>;
   /** Nothing while the watchers start, as what comes next is not known yet. */
   taskOutlook(): Promise<TaskOutlook[] | null>;
   /** What is judged right now as it goes on; nothing when the log has to be read again. */

@@ -18,7 +18,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { describeFailure } from './failure-cause.ts';
 import { backgroundWork, childReports, sessionCost } from './extension/local.ts';
-import { LocalStore, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
+import { LocalStore, RELOAD_MS, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
 import { answerMessage, changesMessage } from './extension/changes-message.ts';
@@ -256,9 +256,10 @@ export default function pinote(pi: ExtensionAPI): void {
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
     const { id, task, finished } = run; run = undefined;
-    if (!stopped) return;
-    writeLocal(`agent stop of task ${task}`, () => LocalStore.recordStop(database(), task, id, finished));
-    if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
+    // A run a background job will wake only ends for now, as in a reload: nothing may be done about it meanwhile.
+    if (stopped || !background.waiting) writeLocal(`agent stop of task ${task}`, () => stopped ? LocalStore.recordStop(database(), task, id, finished) : LocalStore.recordInterruption(database(), task, id));
+    // Text already waiting in the editor counts for this stop too, also if the user interrupted it: they can have it judged.
+    if (ordinaryTask(ctx) === task && saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false);
   };
   /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
   const recordInput = (ctx: ExtensionContext, sent: boolean) => {
@@ -417,7 +418,7 @@ export default function pinote(pi: ExtensionAPI): void {
         awaitChildren(ctx);
         const carried = waitingRuns.get(piSession); waitingRuns.delete(piSession);
         // Not one left by an earlier /reload that disabled this extension.
-        if (carried?.work.finished && Date.now() - carried.work.finished < 60_000 && carried.entries === ctx.sessionManager.getEntries().length) {
+        if (carried?.work.finished && Date.now() - carried.work.finished < RELOAD_MS && carried.entries === ctx.sessionManager.getEntries().length) {
           run = Object.assign(carried.work, { finished: null, usd: null });
           writeRun(run);
         }

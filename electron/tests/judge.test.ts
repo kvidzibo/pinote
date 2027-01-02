@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -72,6 +73,56 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const again = (reason: string) => LocalStore.recordVerdict(database, 1, 'run1', { verdict: 'finished', reason, model: 'x', thinking: null, usd: 0.1, commits: { [url]: 'b'.repeat(40) } }, 'other');
   assert.ok(again('Fixed.')); assert.equal(again('Twice.'), false); assert.deepEqual([LocalStore.verdicts(database)[1].reason, LocalStore.verdicts(database)[1].outdated], ['Fixed.', false]);
   LocalStore.outdateVerdict(database, 'run1'); assert.equal(await count(), 0, 'The task was edited');
+});
+
+test('the user can ask for one check of any task, and only one with Judge on is acted on', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'), notes = new DatabaseSync(database); t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
+  notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,state); INSERT INTO notes VALUES(1,'in_progress'),(2,'in_progress'),(3,'in_progress'),(4,'active')");
+  const task = (id: number, text: string): JudgeTask => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text, agent_notes: {} }), off = task(1, 'Fix'), read = task(2, 'READ ONLY: why?'), on = task(3, 'Fix');
+  let now = Date.now(), linked: LinkedPR[] = [], fails = false, asks = true, turned = false, cancels = false, runs = 0; const asked: JudgeRequest[] = [], did: unknown[] = [], lines: string[] = [];
+  t.mock.timers.enable({ apis: ['Date'], now }); const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
+  const runner: JudgeRunner = { ...idle, database, settings: () => ({ model: 'bridge/large', mergesSince: 0, sendsSince: 0, accepts: true, asks, on: ({ id }) => id !== 1 || turned }), tasks: () => [off, read, on], prs: ({ id }) => id === 1 ? linked : [], recheck() {}, log: line => lines.push(line), now: () => now,
+    complete: async ({ id }) => { did.push(id); return { changed: false, id }; }, judge: async request => { asked.push(request); assert.ok(validParams('judge', request)); if (cancels) first.request(request.id, false); return fails ? { changed: false, failure: 'Broken.' }
+      : { changed: LocalStore.recordVerdict(database, request.id, request.run, { verdict: 'finished', reason: 'Done.', model: 'x', thinking: null, usd: 0, commits: Object.fromEntries(request.prs.map(({ url, head }) => [url, head!])), diffs: Object.fromEntries(request.prs.map(({ url }) => [url, 'digest'])), advice: request.advice }, request.content, undefined, request.asked), verdict: 'finished', reason: 'Done.' }; } };
+  const first = judgeRunner(runner); let { tick, request, outlook, upcoming } = first;
+  /** An agent works and stops, or is interrupted. */
+  const agent = (id: number, stops = true) => { pass(10); const run = 'run' + ++runs; LocalStore.recordRun(database, { id: run, task: id, file: 'x', started: now - 5, finished: now, usd: null }); if (stops) LocalStore.recordStop(database, id, run); else LocalStore.recordInterruption(database, id, run); pass(10); };
+  const judged = async () => { asked.length = did.length = 0; await tick(); return asked.map(({ id, asked, advice, merges, accepts }) => [id, { asked, advice, merges, accepts }]); }, known = (id: number) => outlook().find(row => row.task === id);
+  const advice = { asked: true, advice: true, merges: undefined, accepts: undefined }, normal = { asked: true, advice: undefined, merges: true, accepts: true };
+
+  // Nothing is judged without that. A request waits for the stop, also over a restart, and is used up by its verdict.
+  agent(1); agent(2); assert.deepEqual(await judged(), []); assert.ok(request(4, true)); assert.equal(request(Number.MAX_SAFE_INTEGER, true), false, 'No such task'); assert.deepEqual(outlook().at(0), { task: 4, asked: true }, 'Not started yet');
+  LocalStore.recordRun(database, { id: 'works', task: 1, file: 'x', started: now, finished: null, usd: null }); assert.ok(request(1, true)); assert.ok(request(2, true)); assert.deepEqual([known(1)!.asked, known(1)!.stopped], [true, undefined]);
+  assert.deepEqual(upcoming().map(({ task, state, steps }) => [task, state, steps.map(({ step }) => step)]), [[2, 'next', ['asked']]]); ({ tick, request, outlook, upcoming } = judgeRunner(runner));
+  assert.deepEqual(await judged(), [[2, advice]]); assert.deepEqual(known(2)!.left, 'it is READ ONLY'); assert.equal(known(2)!.asked, undefined); assert.equal(request(2, true), false, 'It has its verdict');
+  pass(10); LocalStore.recordRun(database, { id: 'works', task: 1, file: 'x', started: now - 5, finished: now, usd: null }); LocalStore.recordStop(database, 1, 'works', now);
+  linked = [pr('pending', now + 5)]; assert.deepEqual(await judged(), []); assert.equal(known(1)!.held, true); linked = [pr('passing', now + 5)]; assert.deepEqual(await judged(), [[1, advice]]); linked = [];
+  await tick(); assert.deepEqual([known(1)!.left, did], ['Judge is off', []], 'Nothing follows');
+  // Turned on, Judge reads the stop itself before anything does.
+  turned = true; assert.equal(known(1)!.next!.judge, 'waits'); assert.deepEqual(await judged(), [[1, { ...normal, asked: undefined }]]); assert.deepEqual(did, []); await tick(); assert.deepEqual(did, [1]); turned = false;
+  agent(1); agent(2); assert.deepEqual(await judged(), [], 'Once'); assert.equal(known(1)!.missed, undefined);
+  // An interrupted agent is only judged on request, each time.
+  agent(1, false); assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, advice]]); turned = true; assert.deepEqual(await judged(), []); assert.deepEqual([known(1)!.left, did], ['you only asked for its verdict', []]);
+  agent(1, false); linked = [pr('passing', now)]; assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, normal]]); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await judged(), []); assert.equal(known(1)!.missed, 'changed'); linked = []; turned = false; agent(1);
+  // It can be taken back, and does nothing while Judge is off for all tasks.
+  assert.ok(request(1, true)); asks = false; assert.deepEqual(await judged(), []); asks = true; assert.ok(request(1, false)); assert.equal(request(1, false), false); assert.deepEqual(await judged(), []);
+  // Taken back while the judge reads it, its verdict is dropped.
+  cancels = true; assert.ok(request(1, true)); assert.equal((await judged()).length, 1); cancels = false; assert.equal(known(1)!.left, undefined); assert.deepEqual(await judged(), []);
+  // With Judge on, for what it does not judge by itself: an interrupted agent, an edited task and a judge that gave up.
+  agent(3, false); assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'interrupted'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual(did, [3], 'It is acted on');
+  const { run, content } = LocalStore.openVerdicts(database, [3])[0]; assert.ok(LocalStore.finish(database, 3, run, content, [], () => true, true));
+  on.text = 'Fix more'; assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'changed'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); assert.equal(LocalStore.openVerdicts(database, [3])[0].complete, false, 'Agent complete was about the task before the edit'); assert.equal(known(3)!.missed, undefined);
+  // A stop from a Pi that does not tell what the user types is never acted on, nor an interruption. That one looks like a reload for a minute.
+  for (const stops of [false, true]) { agent(3, stops); const db = new DatabaseSync(database + '.local.db'); db.exec('DROP TABLE verdict_acts'); db.close(); assert.ok(request(3, true)); if (!stops) { assert.deepEqual(await judged(), []); pass(60_000); } assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual([did, known(3)!.left], [[], 'its session ran an older pi-note']); }
+  on.text = 'Fix it all'; await tick(); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual(did, [], 'Nor is its next verdict');
+  fails = true; agent(3); for (const wait of [0, 60_000, 300_000]) { pass(wait); assert.equal((await judged()).length, 1); } pass(3_600_000); assert.deepEqual(await judged(), []); assert.deepEqual([known(3)!.gaveUp, known(3)!.missed], [true, undefined]);
+  fails = false; assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]], 'Three more tries');
+  assert.ok(lines.some(line => /^Check of task 2 asked for by the user, for its verdict and follow-ups only$/.test(line)), lines.join('\n'));
+  // A crash that left nothing, not even a session file, stands for the last stop, and not the one before.
+  agent(3); pass(10); LocalStore.recordRun(database, { id: 'crashed', task: 3, file: join(root, 'gone.jsonl'), started: now, finished: null, usd: null }); { const db = new DatabaseSync(database + '.local.db'); db.prepare("UPDATE task_runs SET pid=? WHERE id='crashed'").run(spawnSync('true').pid); db.close(); }
+  await judged(); assert.deepEqual([known(3)!.missed, known(3)!.left], ['interrupted', undefined]); pass(10); assert.ok(request(3, true)); assert.deepEqual(upcoming().map(({ run }) => run), ['crashed']); assert.ok(request(3, false));
+  // One that is done does not need it any more, also if it is restored.
+  assert.ok(request(1, true)); pass(10); notes.prepare("INSERT INTO events VALUES(1,'done',?)").run(new Date(now).toISOString()); assert.deepEqual([...LocalStore.judgeRequests(database).keys()], [4]);
 });
 
 test('a question the user answered is not judged again before its agent stops again', async t => {

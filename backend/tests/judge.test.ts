@@ -34,6 +34,13 @@ test('a verdict belongs to its try before that is saved as ended', t => {
   LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, usd: 0.5, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
 });
 
+test('the judge log says that a finished task waits for its merge, but not after a check that was only asked for', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-log-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
+  const url = 'https://github.com/a/b/pull/1', verdict = { verdict: 'finished' as const, reason: 'Done.', model: 'x', thinking: null, usd: null, commits: { [url]: 'a'.repeat(40) } };
+  for (const [task, advice] of [[1, undefined], [2, true]] as const) { LocalStore.recordRun(database, { id: 'run' + task, task, file: 'x', started: 1, finished: 2, usd: null }); LocalStore.recordStop(database, task, 'run' + task, 2); assert.ok(LocalStore.recordVerdict(database, task, 'run' + task, { ...verdict, ...(advice && { advice }) }, '')); }
+  assert.deepEqual(LocalStore.tries(database).map(({ task, commits }) => [task, commits]).sort(), [[1, [url]], [2, []]]);
+});
+
 test('only a complete verdict is accepted', () => {
   const verdict = { verdict: 'send_back', reason: 'The tests still run.' };
   const read = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Read it.', to_read: true, follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }));
@@ -48,6 +55,8 @@ test('only a complete verdict is accepted', () => {
   // Suggestions come with Finished only, one line each, and an unusable one costs no verdict.
   const follow_ups = [{ title: ' Delete\nold files ', text: 'They pile up.', important: true }, { title: 'delete old files', text: 'Again' }, { text: 'No title' }, 'x', null, { title: 'x'.repeat(201), important: 'yes' }], said = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Done.', follow_ups })).followUps;
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);
+  // Advice has up to ten of them with any verdict.
+  assert.equal(parseVerdict(JSON.stringify({ verdict: 'needs_user', reason: 'x', follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }), [], false, true).followUps.length, 10);
 });
 
 test('what the agent disclosed comes with Finished only, as a few short lines', () => {
