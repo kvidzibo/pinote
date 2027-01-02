@@ -50,7 +50,9 @@ export class ReminderModel {
       const suggestedFiles = Object.fromEntries(Object.entries(suggested).flatMap(([id]) => store.suggestions(BigInt(id), finishedTasks[id].run).flatMap(({ id, files }) => files ? [[String(id), files.map(({ name, path, problem }) => ({ name, path, ...(problem && { problem }) }))]] : [])));
       // Those of a task the user accepted. One the judge completed has them among the rest of what it left.
       const followUps = view === 'archive' ? Object.fromEntries([...store.created_follow_ups()].filter(([id]) => !finishedTasks[id] && notes.some(n => Number(n.id) === id))) : {};
-      const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
+      const judged = view === 'scheduled' ? {} : LocalStore.verdicts(this.paths.database);
+      // What the judge did not complete itself, the user did, after the last verdict.
+      if (view === 'archive') for (const { id, state } of notes) if (state === 'done' && judged[String(id)]?.outdated === false) apart(String(id), judged[String(id)]);
       const verdicts = Object.fromEntries(notes.flatMap(n => n.state === 'in_progress' && judged[String(n.id)] ? [[String(n.id), apart(String(n.id), judged[String(n.id)])]] : []));
       const answers = view === 'scheduled' ? {} : LocalStore.accepted(this.paths.database), accepted = Object.fromEntries(notes.flatMap(n => answers[String(n.id)] ? [[String(n.id), answers[String(n.id)]]] : []));
       const known = view === 'archive' ? LocalStore.provenance(this.paths.database) : undefined;

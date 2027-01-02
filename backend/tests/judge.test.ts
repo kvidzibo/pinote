@@ -27,7 +27,8 @@ test('a verdict belongs to its try before that is saved as ended', t => {
   LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null }); LocalStore.recordStop(database, 1, 'run', 2);
   const attempt = { run: 'run', task: 1, stopped: 2, started: 3, ended: null, model: 'x/large', thinking: 'low', usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] };
   const cutOff = LocalStore.saveTry(database, attempt), id = LocalStore.saveTry(database, { ...attempt, started: 5 });
-  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: 0.5, commits: {} }, ''));
+  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: 0.5, commits: {}, worthKnowing: ['Restart it.', 'It is slow.'] }, ''));
+  assert.deepEqual(judgeDetails(database, id)!.steps.map(({ step, why }) => [step, why]), [['noted', 'Restart it.\nIt is slow.']]);
   const tries = () => LocalStore.tries(database).map(({ id, verdict, usd, ended }) => [id, verdict, usd, ended !== null]), expected = [[id, 'finished', 0.5, true], [cutOff, null, null, false]];
   assert.deepEqual(tries(), expected);
   LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, usd: 0.5, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
@@ -58,6 +59,7 @@ test('what the agent disclosed comes with Finished only, as a few short lines', 
 test('a file that was deleted whole is only its path and number of lines', () => {
   const gone = (body: string) => `diff --git a/x.md b/x.md\ndeleted file mode 100644\nindex 1..0\n${body}`, kept = 'diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\rdiff --git a/z b/z\rdeleted file mode 100644\n+b\n';
   assert.equal(withoutDeleted(kept + gone('--- a/x.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-diff --git a/z b/z\n--- \n\\ No newline at end of file\n') + kept), `${kept}diff --git a/x.md b/x.md\ndeleted file mode 100644\n(2 lines deleted)\n${kept}`);
+  assert.equal(withoutDeleted(gone('')), 'diff --git a/x.md b/x.md\ndeleted file mode 100644\n(0 lines deleted)\n');
   for (const other of [gone('Binary files a/x.md and /dev/null differ\n'), gone('@@ -1 +1 @@\n-a\n+b\n'), 'diff --git a/x b/x\ndeleted file mode 100644\n', '']) assert.equal(withoutDeleted(other), other);
 });
 

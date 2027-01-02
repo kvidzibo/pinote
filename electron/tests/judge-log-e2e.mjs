@@ -70,7 +70,7 @@ const docs = {question:'Update the docs in the same PR?',answer:'Yes, as docs/up
 judged('asked',retry,now-12*minute,'send_back','The agent asks about the docs and recommends to update them.',{[url]:head},[{at:now-12*minute+1000,step:'sent_back',count:2,of:3,why:'open',asks:true,answers:[docs]}],[docs]);
 change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-12*minute+1000,now-12*minute+3000,'asked');
 const known = ['After the merge, restart the upload server.','It also ends uploads over 2 GB, see https://example.com/limits.'];
-judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[{at:now-6*minute,step:'noted',why:known.join('\n')}],undefined,known);
+judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[],undefined,known);
 
 let app, page, passed = false; const errors = [];
 try {

@@ -200,10 +200,10 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
   return found;
 }
 
-/** What the judge must not suggest again. Of very many tasks, it only gets the newest. */
+/** What the judge must not suggest again. */
 function knownTasks(store: Store, { id }: Note, runs: { started: number; finished: number }[]): KnownTasks {
   const saved = store.outcome(id, Date.now(), runs.map(({ started, finished }) => [started, finished])).followUps;
-  return { open: store.open_notes(null).filter(note => note.id !== id && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title, tag }) => ({ title, tag })), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
+  return { open: store.open_notes(null).filter(note => note.id !== id && !saved.some(task => task.id === Number(note.id))).map(({ title, tag }) => ({ title, tag })), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
 }
 /** What the agent listed with a draft, within the limits of `add`. It is read before anything is saved, and a file that cannot be used costs nothing else.
  * `copy`: what an earlier verdict stored of one that is gone since. */

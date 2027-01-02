@@ -72,9 +72,12 @@ function readSession(path: string): Partial<JudgeDetails> {
 export function judgeDetails(database: string, id: number, tasks = false, accepted = false): JudgeDetails | undefined {
   const found = LocalStore.tries(database, id)[0];
   if (!found) return;
-  const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason } = found;
+  const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason, worthKnowing } = found;
   // The session that took the reason notes only that. A verdict from before tries were saved has nothing but itself.
   const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].map(step => tasks ? step : { ...step, tasks: undefined }).sort((a, b) => a.at - b.at);
+  // Right after the answer, which is missing if a crash came between the verdict and its try.
+  const answered = all.findLastIndex(({ step }) => step === 'answered');
+  if (worthKnowing) all.splice(answered < 0 ? all.length : answered + 1, 0, { at: all[answered]?.at ?? ended ?? stopped, step: 'noted', why: worthKnowing.join('\n') });
   const result: JudgeDetails = { id, steps: all, model, thinking, usd };
   if (session === null) return result;
   const directory = judgeSessions(database), name = existsSync(directory) ? readdirSync(directory).find(name => name.endsWith(`_${session}.jsonl`)) : undefined, path = name === undefined ? null : join(directory, name);

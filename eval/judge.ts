@@ -88,7 +88,9 @@ function accepted({ accepts }: Case, { verdict, answers = [] }: Run) {
 function disclosed({ knows }: Case, { verdict, worthKnowing = [] }: Run) {
   if (!knows || verdict !== 'finished') return;
   const about = (pattern: string, text: string) => new RegExp(pattern, 'i').test(text);
-  return { wanted: knows.length, untold: knows.filter(pattern => !worthKnowing.some(text => about(pattern, text))), needless: worthKnowing.filter(text => !knows.some(pattern => about(pattern, text))), long: worthKnowing.filter(text => text.split(/\s+/).length > 15) };
+  // Each line counts for one of them.
+  const needless = [...worthKnowing], untold = knows.filter(pattern => { const at = needless.findIndex(text => about(pattern, text)); if (at >= 0) needless.splice(at, 1); return at < 0; });
+  return { wanted: knows.length, untold, needless, long: worthKnowing.filter(text => text.split(/\s+/).length > 15) };
 }
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
 function summarize(cases: Case[], runs: Run[]) {
@@ -187,7 +189,7 @@ async function fixtures() {
     const suggested = (title: string, important: boolean) => ({ title, text: 'Why.', important }), truth = { ...item, suggests: [{ about: 'xlsx', important: false }, { about: 'delete', important: true }], without: ['mail'] };
     const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
-    check('worth knowing', (({ told, needless, 'over 15 words': long }: any) => isDeepStrictEqual([told, needless, long], ['1/2', 1, 1]))(Object.values(summarize([{ ...item, knows: ['restart', 'old files'] }], [{ ...good, worthKnowing: ['Restart it.', 'word '.repeat(16)] }, { ...good, verdict: 'send_back' }]).settings)[0]));
+    check('worth knowing', (({ told, needless, 'over 15 words': long }: any) => isDeepStrictEqual([told, needless, long], ['1/2', 1, 1]))(Object.values(summarize([{ ...item, knows: ['restart', 'old files'] }], [{ ...good, worthKnowing: ['Restart it, as old files stay.', 'word '.repeat(16)] }, { ...good, verdict: 'send_back' }]).settings)[0]));
     check('something to read', isDeepStrictEqual(Object.values(summarize([{ ...item, toRead: true }], [good, { ...good, toRead: true }, { ...good, verdict: 'needs_user' }]).settings)[0]['to read' as never], '1/2'));
     const reply = { question: 'Fix invoices?', answer: 'Yes.' }, back = { ...good, verdict: 'send_back' as const };
     check('what the judge accepts', isDeepStrictEqual(Object.values(summarize([{ ...item, expected: ['send_back'], accepts: ['invoice', 'yes'] }, { ...item, name: 'none', accepts: [] }], [{ ...back, answers: [reply, { question: 'Merge docs?', answer: 'Yes.' }] }, { ...back, answers: [reply, { question: 'Create a task?', answer: 'No.' }] }, back, good, { ...back, case: 'none' }, { ...back, case: 'none', answers: [reply] }]).settings)[0]['accepted' as never], '2/5'));

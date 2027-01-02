@@ -93,14 +93,14 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
 export type FinishedTask = { run: string; at: number; reason: string; worthKnowing?: string[]; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
-export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'noted' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
+export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | /** What is worth knowing. Read from the verdict, never saved. */ 'noted' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks: always, since the judge suggests them to the user. */ asks?: true; /** Follow-up tasks the judge suggested, as it ticked them, or those created from them. */ tasks?: { title: string; id?: number; ticked?: true }[]; /** Its session is compacted first, for this reason. */ compacts?: string; /** What it was told about its questions. */ answers?: Accepted[];
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
   session: string | null; verdict: Verdict['verdict'] | null; reason: string | null; failure: string | null; steps: JudgeStep[] };
 /** A try with what became of its verdict since. `verdict` and `reason` are then the current ones. `id` is negative for a verdict from before tries were saved. */
-export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
+export type LoggedTry = JudgeTry & Pick<Verdict, 'worthKnowing'> & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
 /** How many steps one try keeps. */
 const MAX_STEPS = 300;
 /** Where the judge's Pi sessions are, beside the database. */
@@ -664,7 +664,7 @@ export class LocalStore {
       return rows.map(row => ({ id: Number(row.id), run: String(row.run), task: Number(row.task_id), stopped: Number(row.stopped), started: Number(row.started), ended: number(row.ended ?? row.now_at), model: text(row.model), thinking: text(row.thinking), usd: number(row.usd ?? row.now_usd),
         session: text(row.session), verdict: (row.now ?? row.verdict) as JudgeTry['verdict'], reason: text(row.now_reason ?? row.reason), failure: text(row.failure), steps: JSON.parse(String(row.steps)) as JudgeStep[],
         // Without a saved verdict, the agent went on before there was one.
-        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: row.commits === null ? [] : Object.keys(judgedPRs(row).commits),
+        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: [], ...row.commits !== null && (({ commits, worthKnowing }) => ({ commits: Object.keys(commits), ...(worthKnowing && { worthKnowing }) }))(judgedPRs(row)),
         sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete, touched: !!row.touched })).sort((a, b) => b.started - a.started || b.id - a.id);
     }) ?? [];
   }

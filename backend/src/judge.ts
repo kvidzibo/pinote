@@ -19,6 +19,8 @@ const MAX_FOLLOW_UPS = 5, MAX_REPORTED = 10, MAX_TITLE = 200, MAX_TEXT = 1000;
 const MAX_DRAFT = 32_000;
 /** How much of what the agent disclosed one verdict tells, and how long each may be: a few words more than it is asked for. */
 const MAX_KNOWN = 4, MAX_KNOWN_TEXT = 200;
+/** Of very many open tasks, the judge only gets the newest. */
+const MAX_OPEN = 300;
 /** How many answers one verdict keeps. With more questions, the user answers. */
 const MAX_ANSWERS = 10;
 /** Added if the user lets Pinote accept what agents recommend. */
@@ -157,7 +159,7 @@ export async function judge(model: string, { task, tag, specs, fields, work, acc
   // What was cut off its last reply could take a recommendation back or call it dangerous.
   accepts &&= sent.at(-1)?.text === messages.at(-1)?.text;
   let answer: Awaited<ReturnType<typeof askPriced>>;
-  try { answer = await askPriced(model, prompt(length, accepts), jsonStringify({ task, ...(tag && { tag }), ...(specs?.length && { specs }), fields, work, ...(accepted?.length && { accepted_answers: accepted }), ...(tasks?.open.length && { open_tasks: tasks.open }), ...(tasks?.saved.length && { saved_follow_ups: tasks.saved }),
+  try { answer = await askPriced(model, prompt(length, accepts), jsonStringify({ task, ...(tag && { tag }), ...(specs?.length && { specs }), fields, work, ...(accepted?.length && { accepted_answers: accepted }), ...(tasks?.open.length && { open_tasks: tasks.open.slice(-MAX_OPEN) }), ...(tasks?.saved.length && { saved_follow_ups: tasks.saved }),
     ...(tasks?.previous.length && { previous_follow_ups: tasks.previous.map(({ title, text, ticked, chosen, created }) => ({ title, text: shorten(text, MAX_TEXT), ticked, chosen_by: chosen ? 'person' : 'judge', ...(created !== null && { created: true }) })) }), conversation: sent }), { timeout: 90_000, maxTokens: 1500, ...options }); }
   catch (error) {
     if ((error as Error).name === 'AbortError') throw error;

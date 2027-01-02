@@ -485,7 +485,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   LocalStore.openTask(paths.database, session, file, number);
   const finished = (run: string, at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' }, worthKnowing: [run] }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   const now = Date.now(); finished('one', now);
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
@@ -510,7 +510,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   assert.deepEqual(LocalStore.requestedChanges(paths.database, file, number), { task: number, text: 'Fix it' }); assert.equal(await active(), undefined); assert.equal((await change()).error.code, 'conflict');
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
-  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
+  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked, archive.worthKnowing], [undefined, undefined, { [number]: ['two'] }]);
 });
 
 test('follow-ups the judge suggests are created once, with the task they follow, as the user ticked them', async t => {
@@ -611,6 +611,12 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   mkdirSync(files); writeFileSync(join(files, 'goal.png'), png(4)); writeFileSync(join(files, 'page.html'), '<p>'); undo(); const shown = `${block('Show more')}\n![Goal](${files}/goal.png)\n[page](${files}/page.html)`;
   says({ to_read: true, follow_ups: [short('Show more')] }); assert.ok((await done((await judged({}, shown)).run, true)).changed); assert.deepEqual(await given(), [[['goal.png', undefined], ['page.html', 'Only PNG, JPEG, GIF and WebP images are supported']]]);
   assert.ok(!store.prune_images([]).includes(hash(png(4)))); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
+
+  // With very many newer tasks elsewhere, the judge no longer sees one of the same tag, but its title is still not suggested again.
+  if (store.get(id).state !== 'in_progress') undo();
+  for (let i = 0; i < 300; i++) store.add(`Elsewhere ${i}`);
+  says({ follow_ups: [{ title: 'rotate LOGS', text: 'x', important: true }] }); const many = await judged(); assert.equal(many.verdict, 'finished'); assert.equal(many.followUps, undefined);
+  assert.equal(input().open_tasks.length, 300); assert.ok(!input().open_tasks.some(({ title }: any) => title === '# Rotate logs'));
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

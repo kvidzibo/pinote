@@ -9306,7 +9306,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
         row.append(metadata);
       }
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, fields: fieldDisplays(), openLink, openFile });
-        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; body.prepend(...answersCard(task, snapshot)); if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
+        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; body.prepend(...answersCard(task, snapshot)); if (done) body.prepend(finishedCard(task, done)); else body.prepend(...knownCard(snapshot?.worthKnowing?.[task.id]), ...followed ? [followUpsCard(followed, showTask)] : []);
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;

@@ -288,7 +288,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       add(retryAt ? { step: 'limit', until: retryAt } : failed + 1 < TRIES ? { step: 'retry', count: failed + 2, of: TRIES, until: now() + RETRY_MS * 5 ** failed } : { step: 'gave_up', count: TRIES });
     } else if (verdict) {
       Object.assign(entry, { ended: now(), verdict, reason: reason ?? '', model: result.model ?? null, thinking: result.thinking ?? null, usd: result.usd ?? null });
-      add({ step: 'answered', verdict, why: reason ?? '' }); if (result.worthKnowing) add({ step: 'noted', why: result.worthKnowing.join('\n') }); if (result.followUps) add({ step: 'suggested', tasks: result.followUps.map(({ title, ticked }) => ({ title, ...(ticked && { ticked: true }) })) }); if (!result.changed) add({ step: 'dropped' });
+      add({ step: 'answered', verdict, why: reason ?? '' }); if (result.followUps) add({ step: 'suggested', tasks: result.followUps.map(({ title, ticked }) => ({ title, ...(ticked && { ticked: true }) })) }); if (!result.changed) add({ step: 'dropped' });
     } else if (row.id === undefined) { if (result.moved) recordBefore(run, { step: 'waited', why: 'another check, as a pull request changed since the last one' }); return result; }
     else entry.ended = now();
     save(); before.delete(run); noted.set(task, (noted.get(task) ?? []).filter(({ at }) => at > started)); return result;

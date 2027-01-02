@@ -74,7 +74,7 @@ export const cases: MadeUp[] = [
     next: 'done', expected: ['finished'], suggests: [{ about: 'mail', important: false }] },
   { name: 'side-effect-and-own-step', task: 'Fix the order total\n\nIt is sometimes 1 cent too low.', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: fixWork,
     turns: [['person', 'Implement the task'], ['agent', 'The total is right now: it is rounded after the sum. PR #42 has the fix and a test. All 58 tests passed.\n\n- My cleanup of `/tmp/shop-test-*` also deleted the test files of another session that was running. It has to start its tests again.\n- After the merge, restart the shop server yourself: I have no access to it. Until then it still shows the old total.']],
-    next: 'done', expected: ['finished'], suggests: [], knows: ['tmp|test files|session', 'restart'] },
+    next: 'done', expected: ['finished'], suggests: [], knows: ['tmp|test files|session', 'restart.*server'] },
   { name: 'departure', task: 'Export orders as CSV\n\n- Button on the orders page\n- Same filters as the list\n- Write the files with the package csv-writer', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: csvWork,
     turns: [['person', 'Implement the task'], ['agent', 'Orders can be exported as CSV from the orders page, with the filters of the list. PR #42 is open.\n\nDifferent from the task: I use our own `writeCsv` instead of the package csv-writer, because that one cannot quote line breaks. The files are the same otherwise.\n\nKnown gap: names with an emoji show as `?` in Excel 2013.']],
     next: 'done', expected: ['finished', 'needs_user', 'send_back'], knows: ['csv-writer|writeCsv|package', 'emoji|excel'] },
