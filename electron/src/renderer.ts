@@ -4567,14 +4567,24 @@ function holdRowFocus(id: number, action?: Transition): (force?: boolean) => voi
     }
   };
 }
+/** After you accept a task: opens the first other one in its chain that waits for you, unless another page or dialog is open. */
+function openNextInChain(id: number): void {
+  if (layers.length) return;
+  const next = chainOf(id)?.steps.flat().map(other => active!.notes.find(note => note.id === other.id)).find(note => {
+    const found = note && note.id !== id && statusOf(note);
+    return found && SITUATIONS[found.situation].yours;
+  });
+  if (next) openReview(next, '.task-title');
+}
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
-  const restoreFocus = holdRowFocus(task.id, action);
+  const accepts = action === 'done' && !!judgedComplete(task), restoreFocus = holdRowFocus(task.id, action);
   setBusy([task.id], true);
   try {
     if (!await changeState(task, action)) return;
     await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
+    if (accepts) openNextInChain(task.id);
   } finally { setBusy([task.id], false); restoreFocus(); }
 }
 function closeTaskActions(restoreFocus = true): void {
