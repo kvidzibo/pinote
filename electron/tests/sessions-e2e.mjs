@@ -370,7 +370,7 @@ try {
     await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend'); ipcMain.handle('backend',async(event,op,...rest)=>{
       const result = await real(event,op,...rest); if (op==='snapshot' && result.ok && !globalThis.chosen) delete result.result.lostSessions; return result; }); });
     openTask(2147483647);
-    await nobody.click(); await page.locator('.alert-choice',{hasText:'Wake the task’s own agent'}).click(); await app.evaluate(()=>{ globalThis.chosen = true; });
+    await nobody.click(); const wake = page.locator('.alert-choice',{hasText:'Wake the task’s own agent'}); await wake.waitFor(); await app.evaluate(()=>{ globalThis.chosen = true; }); await wake.click();
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
     const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
