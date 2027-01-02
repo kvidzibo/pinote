@@ -75,7 +75,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.140.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.141.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -511,6 +511,44 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
   assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked, archive.worthKnowing], [undefined, undefined, { [number]: ['two'] }]);
+});
+
+test('an answer to what the judge left to the user goes to its session once, and says why it cannot', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), session = '0190a0a0-0000-7000-8000-000000000001'; writeFileSync(file, '');
+  await call('create_tag', { name: 'work', folder: root });
+  const [id, other] = ['First', 'Other'].map(text => store.add(text, { tag: 'work' })), number = Number(id); store.transition(id, 'start', { pi_session_id: session });
+  LocalStore.openTask(paths.database, session, file, number);
+  const asks = (run: string, at: number) => {
+    LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'needs_user', reason: 'Which machine?', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: store.get(id).text, agent_notes: {} }));
+  };
+  const question = async () => (await call('snapshot', { view: 'active' })).questions?.[number], waits = () => LocalStore.requestedChanges(paths.database, file, number);
+  const answer = (run: string, change = {}) => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run, asked: LocalStore.verdicts(paths.database)[number].at, message: 'Staging', command: ['pi'], ...change }), paths);
+  const now = Date.now() - 10_000; asks('one', now); assert.deepEqual(await question(), { run: 'one', session: 'open' });
+  // The task changed, or its session is on another one.
+  assert.match((await answer('one', { revision: '2026-01-01T00:00:00+00:00' })).error.message, /changed elsewhere/); assert.equal((await answer('none')).error.code, 'conflict'); assert.equal((await answer('one', { asked: 1 })).error.code, 'conflict', 'Another question about the same stop');
+  LocalStore.openTask(paths.database, session, file, Number(other)); assert.equal((await question()).session, 'busy'); assert.match((await answer('one')).error.message, new RegExp(`works on task #${other} now`));
+  LocalStore.openTask(paths.database, session, file, number); assert.equal(waits(), undefined);
+  assert.deepEqual((await answer('one')).result, { changed: true, id: number, session: 'open', answer: true }); assert.equal(store.get(id).state, 'in_progress');
+  assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }); assert.deepEqual(await question(), { run: 'one', session: 'open', sent: true }); assert.match((await answer('one')).error.message, /answer already/);
+  const db = new DatabaseSync(paths.database + '.local.db'); t.after(() => db.close());
+  // An older pi-note compares this with the start of the task, and would send it as requested changes.
+  assert.notEqual(db.prepare('SELECT started FROM requested_changes').get()!.started, store.last_start(id));
+  // It counts as the user's input, and the agent goes on.
+  assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file)); assert.equal((await question()).sent, true, 'Until it does');
+  db.exec('UPDATE requested_changes SET taken=NULL'); asks('between', Date.now() + 500); assert.deepEqual(await question(), { run: 'between', session: 'open' }, 'Another session went on without it'); assert.deepEqual((await call('snapshot', { view: 'active' })).untaken, [number]);
+  LocalStore.requestChanges(paths.database, number, 'other', 'Later', store.last_start(id), true)(); assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }, 'A failed launch brings it back'); assert.ok(LocalStore.takeChanges(paths.database, number, file));
+  asks('two', Date.now() + 1000); assert.deepEqual(await question(), { run: 'two', session: 'open' });
+  // The question was about another text.
+  const { text, updated_at } = store.get(id); store.edit(id, 'Edited', { expected_updated_at: updated_at }); assert.equal(await question(), undefined); assert.equal((await answer('two')).error.code, 'conflict');
+  store.edit(id, text, { expected_updated_at: store.get(id).updated_at });
+  // Closed, without a folder or a Kitty to resume it in: nothing is left behind.
+  LocalStore.openTask(paths.database, session, file, undefined); assert.deepEqual(await question(), { run: 'two', session: 'closed', resume: session });
+  const path = process.env.PATH; t.after(() => { process.env.PATH = path; }); process.env.PATH = join(root, 'none');
+  assert.match((await answer('two')).error.message, /cannot find/); assert.equal(waits(), undefined); process.env.PATH = path;
+  await call('tag_folder', { name: 'work', folder: null }); assert.match((await answer('two')).error.message, /no folder/); await call('tag_folder', { name: 'work', folder: root });
+  rmSync(file); assert.equal((await question()).session, 'gone'); assert.match((await answer('two', { message: 'x'.repeat(4000) })).error.message, /at most 2,700 characters/);
 });
 
 test('follow-ups the judge suggests are created once, with the task they follow, as the user ticked them', async t => {

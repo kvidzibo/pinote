@@ -43,7 +43,7 @@ function readInput(text: string): JudgeInput | undefined {
   try { value = JSON.parse(text); } catch { return; }
   if (!record(value) || typeof value.task !== 'string') return;
   const { task, specs, fields, work, conversation, open_tasks: open, saved_follow_ups: saved, previous_follow_ups: previous, accepted_answers: accepted } = value;
-  // Before 0.140.0, only titles.
+  // Before 0.141.0, only titles.
   const names = (value: unknown) => list(value).map(item => record(item) ? `${item.title}${item.tag ? ` · ${item.tag}` : ''}` : String(item));
   return { task, specs: list(specs).map(spec => ({ name: '', ...texts(spec, ['name', 'text']) })), conversation: list(conversation).map(item => ({ from: '', text: '', ...texts(item, ['from', 'text']), ...(item?.interrupted === true && { interrupted: true as const }) })),
     fields: record(fields) ? Object.fromEntries(Object.entries(fields).map(([name, saved]) => [name, Array.isArray(saved) ? saved.map(String) : String(saved)])) : {},

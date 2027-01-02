@@ -77,6 +77,10 @@ try {
   await options.getByRole('button',{name:/^Start command: Prompt:/}).waitFor();
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await edit.waitFor({state:'detached'});
+  // The page says where the task is in its chain, and leads to the next ones.
+  await selectTaskAction(page,first,'Open task'); const place = page.locator('.page-chain'); await place.filter({hasText:'Step 1 of 3 · then Left, Right, No folder'}).waitFor(); await place.getByRole('button',{name:'Right',exact:true}).click();
+  await place.filter({hasText:'Step 2 of 3 · then Last'}).waitFor(); await place.getByRole('button',{name:'Last',exact:true}).click(); await place.filter({hasText:'Step 3 of 3 · the last'}).waitFor();
+  for (const back of [2,1,0]) { await page.keyboard.press('Escape'); await until(async()=>await page.locator('.review-page').count()===back,'Escape goes back'); }
   const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
   // Missing until the first save.
   await until(async()=>JSON.parse(await readFile(stateFile,'utf8').catch(()=>'{}')).taskLaunch?.[last]?.options.kittyStartCommand?.prompt===prompt,'Prompt reaches the last step');

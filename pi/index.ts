@@ -21,7 +21,7 @@ import { backgroundWork, childReports, sessionCost } from './extension/local.ts'
 import { LocalStore, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
-import { changesMessage } from './extension/changes-message.ts';
+import { answerMessage, changesMessage } from './extension/changes-message.ts';
 import { JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, logLine, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
@@ -302,7 +302,7 @@ export default function pinote(pi: ExtensionAPI): void {
       },
     });
   };
-  /** Goes on with a completed task the user wants changed: selects it again, then sends the user's text. At rest only, and never over other work. */
+  /** Goes on with a completed task the user wants changed, or one they answered a question about: selects it again, then sends the user's text. At rest only, and never over other work. */
   let selecting = false;
   const takeChanges = async (ctx: ExtensionContext) => {
     const owner = session, state = owner?.view?.state, file = ctx.sessionManager.getSessionFile();
@@ -320,7 +320,7 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       if (!LocalStore.takeChanges(database(), changes.task, file)) return;
       watcherDispatchPending = true;
-      try { pi.sendUserMessage(changesMessage(changes.task, changes.text), { deliverAs: 'followUp' }); }
+      try { pi.sendUserMessage((changes.answer ? answerMessage : changesMessage)(changes.task, changes.text), { deliverAs: 'followUp' }); }
       catch (error) { watcherDispatchPending = false; LocalStore.takeChanges(database(), changes.task, file, true); throw error; }
     } catch { /* The text waits: the next view tries again. */ }
   };

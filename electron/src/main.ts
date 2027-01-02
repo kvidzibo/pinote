@@ -683,12 +683,12 @@ async function boot() {
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
-    const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
+    const { notes, tags, lostSessions, questions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id], asked = questions?.[id]?.resume;
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
     return { created: note.created_at, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
-      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : []), ...(asked ? [asked] : [])], lost };
   };
   const validAlerts = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id));
   const releaseAlerts = async (id: number, alerts: string[]) => {
@@ -767,15 +767,15 @@ async function boot() {
   };
   let outlooks = new Map<number, string>();
   // Text for the open session of a reopened task: it looks for it when told, at rest. By task, when it was sent.
-  const changesSent = new Map<number, { at: number; asked: number; noticed?: true }>();
+  const changesSent = new Map<number, { at: number; asked: number; answer?: true; noticed?: true }>();
   const followChanges = () => {
     for (const [id, sent] of changesSent) try {
-      if (!LocalStore.changesWait(database, id)) { changesSent.delete(id); log(`Requested changes of task ${id} taken by its Pi session`); continue; }
+      if (!LocalStore.changesWait(database, id)) { changesSent.delete(id); log(`${sent.answer ? 'Answer about' : 'Requested changes of'} task ${id} taken by its Pi session`); continue; }
       const now = Date.now();
       if (now - sent.asked > 30_000) { sent.asked = now; watching?.refreshSessions(); }
       if (now - sent.at < 60_000 || sent.noticed) continue;
-      sent.noticed = true; log(`Requested changes of task ${id} not taken by its Pi session yet`);
-      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your changes yet. It does once it is idle with an empty editor. If it was opened before pi-note 0.153.0, run /reload there.`);
+      sent.noticed = true; log(`${sent.answer ? 'Answer about' : 'Requested changes of'} task ${id} not taken by its Pi session yet`);
+      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your ${sent.answer ? 'answer' : 'changes'} yet. It does once it is idle with an empty editor. ${sent.answer ? 'This needs pi-note 0.170.0: update an older one, then run /reload there.' : 'If it was opened before pi-note 0.153.0, run /reload there.'}`);
     } catch { /* Busy: the next tick looks again. */ }
   };
   const waitingAlert = async (id: number) => {
@@ -1108,10 +1108,10 @@ async function boot() {
       const { command, launchModel, launchThinking, piLaunch } = actionOptions({ ...(own ? action : KITTY_ACTION), mode: 'kitty' }, launchSelection(id, note.created_at, note.tag, saved), saved);
       const response = await callBackend('request_changes', { ...request, command, ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }), ...(piLaunch && { piLaunch }),
         ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) }) as Result<Operations['request_changes']['result']>;
-      if (!response.ok) { log(`Changes to task ${id} not sent: backend error ${response.error.code}`); return response; }
-      const { session } = response.result;
-      log(`User requested changes to task ${id}: ${session === 'open' ? 'left for its open Pi session' : session === 'closed' ? 'its Pi session was resumed' : 'its Pi session is gone, a new one was started'}`);
-      if (session !== 'gone') { const now = Date.now(); changesSent.set(id, { at: now, asked: now }); watching?.refreshSessions(); }
+      if (!response.ok) { log(`Changes or answer to task ${id} not sent: backend error ${response.error.code}`); return response; }
+      const { session, answer } = response.result;
+      log(`User ${answer ? 'answered what the judge left to them on' : 'requested changes to'} task ${id}: ${session === 'open' ? 'left for its open Pi session' : session === 'closed' ? 'its Pi session was resumed' : 'its Pi session is gone, a new one was started'}`);
+      if (session !== 'gone') { const now = Date.now(); changesSent.set(id, { at: now, asked: now, ...(answer && { answer }) }); watching?.refreshSessions(); }
       return response;
     },
     // A page runs commands only as saved custom actions, through run-action.
@@ -1202,8 +1202,8 @@ async function boot() {
         const wake = (id as { wake?: unknown }).wake;
         if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
-          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert starts a turn.
-          ...(resume === settled.lost && !wake && !await waitingAlert(task) && { prompt: 'continue' }),
+          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or text the user sent starts a turn. That text waits for an empty editor.
+          ...(resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task) && { prompt: 'continue' }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);

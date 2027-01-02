@@ -264,7 +264,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     } catch { merging?.stop.abort(); /* Busy: the next tick does the rest. */ }
   };
   /** What a stop still waits for, or the pull requests to judge it with. */
-  const ready = (id: number, linked: LinkedPR[], at: number) => { const found = finishedPRs(linked, at); return typeof found !== 'string' && alerted(id) ? 'the alert session, which works on it' : found; };
+  const ready = (id: number, linked: LinkedPR[], at: number) => { const found = finishedPRs(linked, at); return typeof found !== 'string' && alerted(id) ? 'the alert session, which works on it' : LocalStore.textSent(database, id, at) ? 'its agent to go on with what you sent' : found; };
   /** Asks the model about a stop, and saves that as one try. A stop that turns out not to be ready was none. */
   const ask = async (request: JudgeRequest, stopped: number, failed: number): Promise<JudgeResult> => {
     const { run, id: task, model } = request, steps: JudgeStep[] = stepsBefore(run, task), started = now(), add = (step: Step) => { steps.push({ at: now(), ...step }); };
