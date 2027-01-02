@@ -750,7 +750,7 @@ async function boot() {
       return response.ok ? response.result as MergeResult : { failure: response.error.message };
     },
     complete: async (request, task, toRead) => {
-      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === (!!judgeSettings()?.marksDone && !toRead)) as Result<DoneResult>;
+      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === (!!judgeSettings()?.marksDone && !toRead) && (!request.early || !!judgeSettings()?.startsEarly)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async (task, allowed) => { const started = await startChain([task.id], allowed); return started.ok && started.result.started.includes(task.id); },
