@@ -83,7 +83,7 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   t.mock.timers.enable({ apis: ['Date'], now }); const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
   const runner: JudgeRunner = { ...idle, database, settings: () => ({ model: 'bridge/large', mergesSince: 0, sendsSince: 0, accepts: true, asks, on: ({ id }) => id !== 1 || turned }), tasks: () => [off, read, on], prs: ({ id }) => id === 1 ? linked : [], recheck() {}, log: line => lines.push(line), now: () => now,
     complete: async ({ id }) => { did.push(id); return { changed: false, id }; }, judge: async request => { asked.push(request); assert.ok(validParams('judge', request)); return fails ? { changed: false, failure: 'Broken.' }
-      : { changed: LocalStore.recordVerdict(database, request.id, request.run, { verdict: 'finished', reason: 'Done.', model: 'x', thinking: null, usd: 0, commits: Object.fromEntries(request.prs.map(({ url, head }) => [url, head!])), diffs: Object.fromEntries(request.prs.map(({ url }) => [url, 'digest'])), advice: request.advice }, request.content, undefined, request.asked), verdict: 'finished', reason: 'Done.' }; } };
+      : { changed: LocalStore.recordVerdict(database, request.id, request.run, { verdict: 'finished', reason: 'Done.', model: 'x', thinking: null, usd: 0, commits: Object.fromEntries(request.prs.map(({ url, head }) => [url, head!])), diffs: Object.fromEntries(request.prs.map(({ url }) => [url, 'digest'])), advice: request.advice }, request.content, undefined, request.asked && LocalStore.stops(database, [request.id], [request.id])[0]), verdict: 'finished', reason: 'Done.' }; } };
   let { tick, request, outlook, upcoming } = judgeRunner(runner);
   /** An agent works and stops, or is interrupted. */
   const agent = (id: number, stops = true) => { pass(10); const run = 'run' + ++runs; LocalStore.recordRun(database, { id: run, task: id, file: 'x', started: now - 5, finished: now, usd: null }); if (stops) LocalStore.recordStop(database, id, run); else LocalStore.recordInterruption(database, id, run); pass(10); };
@@ -91,7 +91,7 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   const advice = { asked: true, advice: true, merges: undefined, accepts: undefined }, normal = { asked: true, advice: undefined, merges: true, accepts: true };
 
   // Nothing is judged without that. A request waits for the stop, also over a restart, and is used up by its verdict.
-  agent(1); agent(2); assert.deepEqual(await judged(), []); assert.ok(request(4, true)); assert.deepEqual(outlook().at(0), { task: 4, asked: true }, 'Not started yet');
+  agent(1); agent(2); assert.deepEqual(await judged(), []); assert.ok(request(4, true)); assert.equal(request(Number.MAX_SAFE_INTEGER, true), false, 'No such task'); assert.deepEqual(outlook().at(0), { task: 4, asked: true }, 'Not started yet');
   LocalStore.recordRun(database, { id: 'works', task: 1, file: 'x', started: now, finished: null, usd: null }); assert.ok(request(1, true)); assert.ok(request(2, true)); assert.deepEqual([known(1)!.asked, known(1)!.stopped], [true, undefined]);
   assert.deepEqual(upcoming().map(({ task, state, steps }) => [task, state, steps.map(({ step }) => step)]), [[2, 'next', ['asked']]]); ({ tick, request, outlook, upcoming } = judgeRunner(runner));
   assert.deepEqual(await judged(), [[2, advice]]); assert.deepEqual(known(2)!.left, 'it is READ ONLY'); assert.equal(known(2)!.asked, undefined); assert.equal(request(2, true), false, 'It has its verdict');

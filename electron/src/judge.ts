@@ -370,7 +370,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     const note = tasks().find(({ id }) => id === task), stop = LocalStore.lastStop(database, task), over = !!note && !!stop && !stop.working && stop.at >= (Date.parse(note.started) || 0);
     const done = on && over && !LocalStore.stops(database, [task], [task]).length, changes = !done && LocalStore.requestJudge(database, task, on ? now() : null);
     if (on && over && changes) tries.delete(stop.run);
-    log(`Check of task ${task} ${on ? 'asked for' : 'taken back'} by the user${!on ? changes ? '' : ': there was none' : done ? ': not needed, as it has a verdict' : !over ? ', once its agent stops' : ''}${on && note && !mayAct(note) ? ', for its verdict and follow-ups only' : ''}`);
+    log(`Check of task ${task} ${on ? 'asked for' : 'taken back'} by the user${!on ? changes ? '' : ': there was none' : done ? ': not needed, as it has a verdict' : !changes ? ': it is not open' : !over ? ', once its agent stops' : ''}${on && note && !mayAct(note) ? ', for its verdict and follow-ups only' : ''}`);
     changed(false); return changes;
   };
   const tick = async () => {

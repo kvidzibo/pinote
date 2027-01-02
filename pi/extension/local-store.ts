@@ -123,7 +123,9 @@ const ASKS = ':asks';
 const COMPACT = 'compact', COMPACTS = /^compact(?:-([^:]+))?:/;
 /** Comes next if the agent gets answers. A Pi that does not know this takes it for another task's, too, instead of leaving them out. */
 const ANSWERS = 'answers:';
-const plainContent = (content: unknown) => { const rest = String(content).replace(COMPACTS, ''); return (rest.startsWith(ANSWERS) ? rest.slice(ANSWERS.length) : rest).split(':')[0]; };
+/** Begins the content of a verdict nothing may follow from. A desktop that does not know this takes it for another task's. */
+const IDLE = 'idle:';
+const plainContent = (content: unknown) => { const rest = String(content).replace(COMPACTS, ''), mark = [ANSWERS, IDLE].find(mark => rest.startsWith(mark)); return rest.slice(mark?.length ?? 0).split(':')[0]; };
 /** Follows the content once the desktop weighed the session's prompt cache before it sent the reason. One that does not know this never did. */
 const WEIGHED = ':weighed';
 /** One process compacting the session for one send-back. */
@@ -325,8 +327,9 @@ export class LocalStore {
       ...db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(others))]
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
-  /** Asks for one check of a task's last stop, or the next one, or with null takes that back. False if there was nothing to take back. */
+  /** Asks for one check of a task's last stop, or the next one, or with null takes that back. False if there was nothing to take back, or no such open task. */
   static requestJudge(database: string, task: number, at: number | null): boolean {
+    if (at !== null && !LocalStore.openSince(database, [[task, at]]).length) return false;
     const store = LocalStore.open(database, true)!;
     try {
       return store.write(() => !!(at === null ? store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task)
@@ -336,12 +339,16 @@ export class LocalStore {
   /** When the user asked for a check of each task that had no verdict since. One that was completed or removed meanwhile no longer needs it, also if it is restored. */
   static judgeRequests(database: string): Map<number, number> {
     const rows = LocalStore.judged(database, db => db.prepare('SELECT * FROM judge_requests').all(), 'judge_requests');
-    if (!rows?.length) return new Map();
+    return new Map(LocalStore.openSince(database, (rows ?? []).map(row => [Number(row.task_id), Number(row.at)])));
+  }
+  /** Those of these tasks that are open and were not completed or removed since that time. */
+  private static openSince(database: string, tasks: [number, number][]): [number, number][] {
+    if (!tasks.length) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
       const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state NOT IN ('done','removed')
         AND NOT EXISTS (SELECT 1 FROM events WHERE note_id=notes.id AND action IN ('done','rm') AND julianday(occurred_at)>julianday(?))`);
-      return new Map(rows.filter(row => open.get(row.task_id!, new Date(Number(row.at)).toISOString())).map(row => [Number(row.task_id), Number(row.at)]));
+      return tasks.filter(([id, at]) => open.get(id, new Date(at).toISOString()));
     } finally { notes.close(); }
   }
 
@@ -357,12 +364,13 @@ export class LocalStore {
       });
     } finally { store?.close(); }
   }
-  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. `asked`: the user asked for it, so the agent may have been interrupted. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, advice, answers }: Verdict, content: string, also?: () => void, asked = false): boolean {
+  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. `asked`: the user asked for it, so the agent may have been interrupted, and `at` is when the stop that was read ended: a reload can reopen the run. */
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, advice, answers }: Verdict, content: string, also?: () => void, asked?: { at: number }): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
-        if (!LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
+        const stop = LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run);
+        if (!stop || asked && stop.at !== asked.at) return false;
         // Without a row in verdict_acts, the run is from a Pi that does not tell what the user types, unless that crashed and left nothing to type in.
         const untold = asked && !!store.db.prepare(`SELECT 1 FROM task_runs r WHERE id=? AND pid<>${INTERRUPTED} AND NOT gone(pid,identity) AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)`).get(run);
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
@@ -372,7 +380,7 @@ export class LocalStore {
           store.db.prepare('UPDATE task_runs SET finished=started-1,pid=? WHERE id=? AND finished IS NULL').run(INTERRUPTED, run);
         }
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
-        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
+        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run((advice || untold ? IDLE : '') + content, run);
         also?.();
         return true;
       });
