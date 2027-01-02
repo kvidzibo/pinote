@@ -828,7 +828,6 @@ async function boot() {
           const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
           log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
         }
-        if (op === 'focus_kitty' && (params as Operations['focus_kitty']['params']).run !== undefined && !supportsBackend(identity.version, 143)) return { protocol: 1 as const, ok: false as const, error: { code: 'invalid' as const, message: 'Going to the Pi session that asked needs Pinote 0.143.0 or newer.' } };
         if (op === 'judge_try' && supportsBackend(identity.version, 133)) params = { ...params as Operations['judge_try']['params'], tasks: true, ...(supportsBackend(identity.version, 142) && { accepted: true }) };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
@@ -851,7 +850,7 @@ async function boot() {
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
         let response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
-        if (op === 'focus_kitty') log(`Go to Kitty tab of ${(params as Operations['focus_kitty']['params']).run === undefined ? '' : 'the session that asked about '}task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
+        if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'judge_tick') { const { id, suggestion, ticked } = params as Operations['judge_tick']['params']; log(`Suggested follow-up ${suggestion} of task ${id} ${ticked ? 'ticked' : 'unticked'}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['judge_tick']['result']).changed ? 'saved' : 'no longer suggested'}`); }
         const created = op === 'transition' && response.ok ? (response.result as Operations['transition']['result']).created : undefined;
         if (created) log(`Task ${(params as Operations['transition']['params']).id} accepted: created its ticked follow-ups ${created.join(', ')}`);
@@ -1296,6 +1295,18 @@ async function boot() {
       }
       if (host.alertQueue.starting()) await startAlertSession(host, file && existsSync(file) ? file : undefined);
     }),
+    'open-asking-session': async (_event, id: unknown, run: unknown): Promise<boolean> => {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || typeof run !== 'string' || run.length > 128) throw new Error('Invalid question');
+      const found = LocalStore.finishedSession(database, id, run), pids = found?.pids ?? [];
+      let focused = false;
+      for (const pid of pids) {
+        const response = await backend.call('alert_session', { action: 'focus', pid });
+        if (!response.ok) { log(`Go to the Pi session that asked about task ${id}: backend error ${response.error.code}`); throw new Error(response.error.message); }
+        if (focused = (response.result as Operations['alert_session']['result']).found) break;
+      }
+      log(`Go to the Pi session that asked about task ${id}: ${focused ? 'focused' : pids.length ? 'not in Kitty' : found?.state ?? 'no open question'}`);
+      return focused;
+    },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {
       const result = await dialog.showOpenDialog(window!, { title: 'Add watcher script', properties: ['openFile'] });

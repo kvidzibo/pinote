@@ -101,7 +101,6 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review', 'early'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking', 'asked'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'focus_kitty' && Object.hasOwn(p, 'run')) allowed = [...allowed, 'run'];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'send', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
@@ -311,12 +310,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     }
   }
   if (op === 'completions') return [...model.completed_ids(new Set(p.ids.map((id: number) => BigInt(id))))].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
-  if (op === 'focus_kitty') {
-    if (p.run === undefined) return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };
-    // The session of this run, which may have the task deselected while another one has it selected.
-    for (const pid of LocalStore.finishedSession(paths.database, p.id, p.run)?.pids ?? []) if (await focus_pid_in_kitty(pid)) return { found: true };
-    return { found: false };
-  }
+  if (op === 'focus_kitty') return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };
   if (op === 'alert_session') {
     if (p.action === 'focus') return { found: await focus_pid_in_kitty(p.pid) };
     await start_alerts_in_kitty(p, p.session, paths); return { found: true };

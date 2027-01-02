@@ -61,7 +61,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   add: { text: taskText, tag: v => v === undefined || nullable(v), tags: v => v === undefined || tagNames(v), link: v => v === undefined || typeof v === 'boolean' },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   alert_session: { action: v => v === 'start' || v === 'focus', pid: v => v === undefined || id(v), session: v => v === undefined || absolute(v), ...launchOptions, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
-  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id, run: v => v === undefined || str(v, 128) },
+  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)), closePi: v => v === undefined || v === true },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },

@@ -2997,9 +2997,9 @@ async function openStatus(task: Task, onPage = false): Promise<void> {
     case 'session': return openAlertSession();
     case 'resume': api.logUse('action', 'resume'); return resumeSession(task, openQuestion(task)?.resume ?? active?.lostSessions?.[task.id]);
     case 'kitty': {
-      const own = found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty';
+      const own = found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty', run = own ? openQuestion(task)?.run : undefined;
       // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
-      if (!await goToKitty(task.id, own ? openQuestion(task)?.run : undefined) && !closing && own) openReview(task, '[data-row-element="status"]');
+      if (!await (run === undefined ? goToKitty(task.id) : goToAsking(task.id, run)) && !closing && own) openReview(task, '[data-row-element="status"]');
     }
   }
 }
@@ -5779,15 +5779,23 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
-/** Whether it is there. `run`: of the judge's question, for the Pi session that asked it, whichever has the task selected. */
-async function focusKitty(id: number, run?: string): Promise<boolean> {
+/** Whether it is there. */
+async function focusKitty(id: number): Promise<boolean> {
   if (closing) return false;
-  const result = await call('focus_kitty', { id, ...(run !== undefined && { run }) });
-  if (result && !result.found) report(run === undefined ? `Task #${id} is not open in a running Pi in Kitty.` : `The Pi session that asked about task #${id} is not open in Kitty.`);
+  const result = await call('focus_kitty', { id });
+  if (result && !result.found) report(`Task #${id} is not open in a running Pi in Kitty.`);
   return !!result?.found;
 }
 /** From a control other than the Go to Kitty tab action. */
-function goToKitty(id: number, run?: string): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id, run); }
+function goToKitty(id: number): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id); }
+/** To the Pi session with the judge's question after this run, whichever has the task selected. Whether it is there. */
+async function goToAsking(id: number, run: string): Promise<boolean> {
+  if (closing) return false;
+  api.logUse('action', 'focus');
+  try { if (await api.openAskingSession(id, run)) return true; report(`The Pi session that asked about task #${id} is not open in Kitty.`); }
+  catch (error) { report(ipcMessage(error)); }
+  return false;
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();

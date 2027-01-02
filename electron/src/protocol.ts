@@ -74,8 +74,7 @@ export type Operations = {
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
   /** Brings the Kitty tab of the running Pi that has the task selected to the front. */
-  /** With the `run` of an open question, to the Pi session that asked it. */
-  focus_kitty: { params: { id: number; run?: string }; result: { found: boolean } };
+  focus_kitty: { params: { id: number }; result: { found: boolean } };
   /** Opens the Pi session for watcher alerts, or brings its pane to the front. Only the main process sends it. */
   alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string; tabTitle?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
@@ -892,6 +891,8 @@ export type PinoteApi = BackendApi & {
   unqueueAlert(id: number): Promise<void>;
   /** Brings the alert session to the front, or reopens it. */
   openAlertSession(): Promise<void>;
+  /** Brings the Pi session with the judge's question after this run to the front, also if it has the task deselected. False if it is not in Kitty. */
+  openAskingSession(id: number, run: string): Promise<boolean>;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
   /** Differs after another process changed the databases; undefined when that cannot be told. */
   dataVersion(): Promise<string | undefined>;

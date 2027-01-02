@@ -1155,7 +1155,7 @@ Unless you [choose another place](#your-own-statuses), a click goes where you ca
 a verdict Pinote may not act on, to the [alert's menu](#alert-session), to the alert session when it works or asks, to the
 closed Pi session, which it resumes, and otherwise to the task's Kitty tab. A question of the judge goes to the Pi session it is
 about, even if that one has the task deselected or another Pi has it selected. If the session is gone, not in Kitty or on
-another task, the click opens the task page. So it does with an external backend older than Pinote 0.143.0. The task page shows the alert and the verdict as well,
+another task, the click opens the task page. The task page shows the alert and the verdict as well,
 and opens the alert's menu. There, the status is a button only when it stands for a closed session, which it resumes,
 wherever a click in the list goes.
 
