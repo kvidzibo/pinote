@@ -338,9 +338,21 @@ export class Store {
     if(target==='active') return;
     this.run("UPDATE chain_tasks SET status='started',error=NULL WHERE note_id=?",id);
     if(target!=='done'||this.row("SELECT 1 FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step)) return;
+    this.readyNext(task.chain_id,task.step);
+  }
+  private readyNext(chain:Id,step:Id):void {
     this.run(`UPDATE chain_tasks SET status='ready',error=NULL WHERE chain_id=?
       AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?) AND status IN ('waiting','failed')
-      AND note_id IN (SELECT id FROM notes WHERE state='active')`,task.chain_id,task.chain_id,task.step);
+      AND note_id IN (SELECT id FROM notes WHERE state='active')`,chain,chain,step);
+  }
+  /** The tasks of its chain step that are not done. */
+  open_in_step(id:Id):Note[] {
+    return this.query(`SELECT n.* FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.step=c.step AND d.note_id=?
+      WHERE n.state<>'done'`,id).map(noteFromRow);
+  }
+  /** Makes the next step ready before the user accepted this one. */
+  ready_early(id:Id):void {
+    this.transaction(()=>{ const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(task) this.readyNext(task.chain_id,task.step); });
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
   /** Compare the editor's original step membership and progress inside the write transaction. */
@@ -372,6 +384,7 @@ export class Store {
       return before.length===after.length&&before.every(task=>after.includes(task.id));
     };
     const completedBefore=(step:number)=>steps[step-1]?.every(id=>id!==null&&saved.get(id)?.state==='done');
+    const startedBefore=(step:number)=>(steps[step-1]??[]).every(id=>id!==null&&['in_progress','done'].includes(saved.get(id)?.state??''));
     if(keepStarted) {
       steps.forEach((ids,index)=>{
         // A started step may move or shrink, but cannot gain new members.
@@ -393,8 +406,8 @@ export class Store {
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
       let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
-      // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
-      if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
+      // Removal can leave a pending launch first, and the user may have yet to accept the same predecessor. Otherwise it must still be done.
+      if(status==='ready'&&!(samePredecessor(id,step)&&startedBefore(step))&&!(step>0&&completedBefore(step))) status='waiting';
       // No completion is left to make it ready where the editor moved it.
       else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active') status='ready';
       return {id,step,status,error:kept?.error??null};
@@ -459,12 +472,14 @@ export class Store {
     }
     return [...chains.values()].map(entry=>entry.chain);
   }
-  /** For each chain with a step ready to start, the task completed last before it. */
+  /** For each chain with a step ready to start, the task completed last before it. None while the user has yet to accept a task of that step or one after it. */
   chain_finished():Map<Id,ChainFinished> {
     return new Map(this.query(`SELECT c.chain_id,n.id,n.text,n.tag,n.updated_at,n.agent_accepted,
       (SELECT previous_state FROM events WHERE note_id=n.id AND action='done' ORDER BY id DESC LIMIT 1) AS previous
       FROM chain_tasks c JOIN notes n ON n.id=c.note_id
       WHERE n.state='done' AND c.step<(SELECT MIN(step) FROM chain_tasks WHERE chain_id=c.chain_id AND status='ready')
+      AND NOT EXISTS (SELECT 1 FROM chain_tasks o JOIN notes t ON t.id=o.note_id WHERE o.chain_id=c.chain_id AND t.state<>'done'
+        AND o.step>=c.step AND o.step<(SELECT MIN(step) FROM chain_tasks WHERE chain_id=c.chain_id AND status='ready'))
       ORDER BY (SELECT MAX(id) FROM events WHERE note_id=n.id AND action='done')`).map(({chain_id,agent_accepted,previous,...task})=>[chain_id,{...task,accepted:!!agent_accepted,progress:previous==='in_progress'} as ChainFinished]));
   }
   /** The next task to start, of all or only the given ones, after clearing ready tasks that must now wait for the user. */
@@ -486,7 +501,7 @@ export class Store {
   last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
   /** When each task in progress was started last; '' without a recorded start. */
   starts():Record<string,string> { return Object.fromEntries(this.query(`SELECT id,${LAST_START} AS started FROM notes WHERE state='in_progress'`).map(r=>[String(r.id),r.started])); }
-  /** The tasks of the next step that can start now that this one is done. */
+  /** The tasks of the next step that can start now that this one is done, or after ready_early. */
   ready_after(id:Id):{id:Id;created_at:string}[] {
     return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
       JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?

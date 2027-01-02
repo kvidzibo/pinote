@@ -1267,6 +1267,7 @@ Each action has its own setting in [Settings → Pi → Judge](#configuration), 
 | **Merge approved PRs** | You [merge](#merging-approved-prs) |
 | **When finished → Done** | The task becomes [Agent complete](#when-everything-is-merged), as does one with a report to read in any case |
 | **Start next chain step** | You choose [**Start next**](#task-chains). Only shown with **Done** |
+| **Start next before review** | The chain waits until you accept a task left as Agent complete |
 | **Link follow-ups** | [Suggested follow-ups](#suggested-follow-ups) become separate tasks |
 | **Send agent back** | **Agent can go on** is only shown |
 | **Accept suggestions** | A task whose agent asks something **Needs you**, also if it [recommends an answer](#accept-suggestions) |
@@ -1438,11 +1439,15 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
+  With **Start next before review** on, the next step of its [chain](#task-chains) starts without waiting for you,
+  if its own **Judge** is on. Other tasks in the same step must be done or Agent complete, too. A next task that
+  did not start waits for **Start next**. Requesting changes later does not stop the tasks already started.
+  Needs Pinote 0.138.0+ with an external backend.
 - **Done:** Except for a task with [a report to read](#suggested-follow-ups), Pinote completes the task and creates the [follow-ups](#suggested-follow-ups) the judge finds important, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
   it. With **Start next chain step** on, the next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
   a **Start command** or [autostart](#configuration); otherwise its tab waits for you.
 
-A chain step you complete or accept yourself starts nothing: choose [**Start next**](#task-chains).
+A chain step you complete or accept yourself starts nothing. If the next step has not started yet, choose [**Start next**](#task-chains).
 
 #### Tasks finished by the agent
 
@@ -1695,6 +1700,7 @@ the task unless another Pi pane in the tab already holds it.
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. With **Done**, Pinote also creates the [follow-ups](#suggested-follow-ups) it finds important. See [the difference](#when-everything-is-merged). |
 | Start next chain step | Off by default; needs **When finished** set to **Done**. Starts the next tasks of the chain that have Judge on. |
+| Start next before review | Off by default. Does the same once a task becomes **Agent complete**, also one with a report to read, before you accept it. Needs Pinote 0.138.0+ with an external backend. |
 | Send agent back | Off by default, also after an update: the judge only shows its verdict. On, an agent that can go on gets the reason in its Pi session. See [what Pinote may do](#what-pinote-may-do). |
 | Accept suggestions | Off by default; needs **Send agent back**. Says yes for you when the agent asks and recommends an answer, except about tasks, evals and what it calls dangerous. See [accept suggestions](#accept-suggestions). |
 | Resume closed session | Off by default; needs **Send agent back**. Resumes the Pi session in the background for that. |
