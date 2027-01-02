@@ -3051,7 +3051,7 @@ function judgeMark(task: Task): JudgeMark | undefined {
   // Asked for, it is judged also if its agent is interrupted.
   if (!stopped && asked) return { look: 'planned', title: 'Will be judged once its agent stops, as you asked\nClick to cancel', ask: false };
   if (!stopped && plan) return { look: 'planned', title: plan };
-  if (stopped && (next?.judge || asked && !gaveUp || verdict && !verdict.outdated)) return;
+  if (stopped && (next?.judge || asked && !gaveUp || verdict && !verdict.outdated && verdict.at >= stopped)) return;
   // A check that was asked for does not fail for what Judge is set to.
   const why = (asked ? undefined : never) ?? (gaveUp ? 'the judge failed 3 times' : missed && { changed: 'it changed since its verdict', interrupted: 'its agent was interrupted' }[missed]);
   return why ? { look: 'off', title: `${stopped ? 'Not judged' : 'Will not be judged'}: ${why}\nClick to judge it ${!stopped ? 'once its agent stops' : held ? 'once its PRs are green' : 'now'}${never ? ', for its verdict and follow-ups only' : ''}`, ask: true } : undefined;

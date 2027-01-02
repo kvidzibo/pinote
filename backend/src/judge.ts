@@ -157,9 +157,10 @@ export async function judge(model: string, { task, specs, fields, work, tasks, r
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
   const cutOff = last?.from !== 'agent' || !!last.interrupted;
-  if (cutOff && !(asked && newest.length)) throw new NoteError('The agent has not replied yet.');
+  if (cutOff && !asked) throw new NoteError('The agent has not replied yet.');
   // Then its progress counts, too, as after a crash.
   const messages = await readConversation(cutOff ? runs.map(run => run === newest[0] ? { ...run, interrupted: true } : run) : runs), sent = fitConversation(messages, true);
+  if (!messages.length) throw new NoteError('The agent has not replied yet.');
   // What was cut off its last reply could take a recommendation back or call it dangerous.
   accepts &&= !cutOff && sent.at(-1)?.text === messages.at(-1)?.text;
   let answer: Awaited<ReturnType<typeof askPriced>>;

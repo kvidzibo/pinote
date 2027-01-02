@@ -634,6 +634,9 @@ test('a check the user asked for with Judge off gives advice: follow-ups with an
   // A crash before anything was saved does not pass an earlier reply for the outcome.
   store.transition(id, 'restore'); store.transition(id, 'start'); appendFileSync(file, said('assistant', 'stop', 'All is done.')); LocalStore.recordRun(paths.database, { id: 'two', task: number, file, started: at + 1000, finished: at + 999, usd: null });
   { const db = new DatabaseSync(paths.database + '.local.db'); db.exec("UPDATE task_runs SET pid=0 WHERE id='two'"); db.close(); } assert.ok((await judge('two', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /Cut off before the agent wrote anything/); assert.deepEqual((await snapshot()).advised, { [number]: 'two' });
+  // Its file may not even exist. The earlier messages then come with the same note.
+  LocalStore.recordRun(paths.database, { id: 'three', task: number, file: join(root, 'gone.jsonl'), started: at + 2000, finished: null, usd: null }); { const db = new DatabaseSync(paths.database + '.local.db'); db.prepare("UPDATE task_runs SET pid=? WHERE id='three'").run(spawnSync('true').pid); db.close(); }
+  assert.ok((await judge('three', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /last run was cut off[^]*All is done\./);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

@@ -101,10 +101,9 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   // Turned on, Judge reads the stop itself before anything does.
   turned = true; assert.equal(known(1)!.next!.judge, 'waits'); assert.deepEqual(await judged(), [[1, { ...normal, asked: undefined }]]); assert.deepEqual(did, []); await tick(); assert.deepEqual(did, [1]); turned = false;
   agent(1); agent(2); assert.deepEqual(await judged(), [], 'Once'); assert.equal(known(1)!.missed, undefined);
-  // So it does for an interrupted agent, which it would not read by itself.
-  agent(1, false); assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, advice]]); turned = true; assert.deepEqual(await judged(), [[1, normal]]);
-  // Another commit has it read again, as after any stop.
-  agent(1, false); linked = [pr('passing', now)]; assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, normal]]); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await judged(), [[1, normal]]); linked = []; turned = false; agent(1);
+  // An interrupted agent is only judged on request, each time.
+  agent(1, false); assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, advice]]); turned = true; assert.deepEqual(await judged(), []); assert.deepEqual([known(1)!.left, did], ['you only asked for its verdict', []]);
+  agent(1, false); linked = [pr('passing', now)]; assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, normal]]); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await judged(), []); assert.equal(known(1)!.missed, 'changed'); linked = []; turned = false; agent(1);
   // It can be taken back, and does nothing while Judge is off for all tasks.
   assert.ok(request(1, true)); asks = false; assert.deepEqual(await judged(), []); asks = true; assert.ok(request(1, false)); assert.equal(request(1, false), false); assert.deepEqual(await judged(), []);
   // With Judge on, for what it does not judge by itself: an interrupted agent, an edited task and a judge that gave up.

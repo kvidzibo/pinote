@@ -1276,7 +1276,8 @@ For a task with Judge on, Pinote acts on the verdict as on any other. For one wi
 only get the verdict and its [follow-ups](#suggested-follow-ups):
 
 - Nothing is merged, completed or sent back. The task stays **Your turn**, and the line below its title has the judge's reason.
-  If you turn Judge on for the task later, the judge reads it again before Pinote does anything.
+  If you turn Judge on for the task later, the judge reads it again before Pinote does anything, unless you
+  interrupted its agent.
 - The judge lists the tasks the agent suggested with any verdict, not only with **Finished**, up to ten.
 - Completing the task creates what is ticked: **Complete + 2 tasks** on its page, in its action menu and on the ring in its row.
 
