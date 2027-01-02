@@ -133,6 +133,7 @@ function readLines(path: string, from: number, marks: Buffer[], each: (line: Buf
 const usageMark = Buffer.from('"usage"'), quotaMark = Buffer.from('"quotaLimits"'), modelMark = Buffer.from('"model_change"');
 function parse(line: Buffer): any { try { return JSON.parse(line.toString('utf8')); } catch { return null; } }
 
+const linksToFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 const claudeLogs = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
 /** Token counts read so far. Only the new end of each file is read again; deleting this file only costs one full read. */
 function openCache(paths: Paths): DatabaseSync {
@@ -207,11 +208,19 @@ function scan(db: DatabaseSync, now: number, codex: boolean): void {
       }
       continue;
     }
-    let names: string[];
-    try { names = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')); } catch { continue; }
+    const found: [name: string, path: string][] = [], folders = [root];
+    // Entries tell files from folders; a recursive listing looks each of them up again.
+    for (const folder of folders) {
+      try {
+        for (const entry of readdirSync(folder, { withFileTypes: true })) {
+          const path = folder + sep + entry.name;
+          if (entry.isDirectory() || entry.isSymbolicLink() && linksToFolder(path)) folders.push(path);
+          else if (entry.name.endsWith('.jsonl')) found.push([entry.name, path]);
+        }
+      } catch { /* Unreadable or gone. */ }
+    }
     // Pi names start with the time: an original is read before its forks.
-    for (const name of names.sort((a, b) => basename(a) < basename(b) ? -1 : 1)) {
-      const path = join(root, name);
+    for (const [, path] of found.sort(([a], [b]) => a < b ? -1 : 1)) {
       try {
         const { size, mtimeMs } = statSync(path), from = known.get(path) ?? 0;
         if (mtimeMs < since) continue;
@@ -250,9 +259,9 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
   const db = openCache(paths);
   try {
     scan(db, now, codex);
+    db.exec('BEGIN'); // All reads see the same rows.
     const claude = codex ? [] : db.prepare('SELECT at,model,weight,read,input FROM claude WHERE at<=? ORDER BY at').all(now) as { at: number; model: string; weight: number; read: number; input: number }[];
-    const sessions = db.prepare('SELECT * FROM activity WHERE at<=? ORDER BY at').all(now) as { provider: string; session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
-    const pi = sessions.filter(use => use.provider === provider && use.weight);
+    const pi = db.prepare('SELECT session,child,at,model,weight,read,input,logged FROM activity WHERE provider=? AND weight AND at<=? ORDER BY at').all(provider, now) as { session: string; child: number; at: number; model: string; weight: number; read: number; input: number; logged: number }[];
     const refused = (kind: string) => codex ? [] : db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');
     // Claude's session files hold most of Pi's replies too, with the same token counts. They can be missing, though.
@@ -268,11 +277,13 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
     let notes: Map<number, any>;
     try { notes = new Map(store.query('SELECT id,text,tag FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
 
-    const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
+    const sessions = db.prepare('SELECT provider,session,model,context FROM activity WHERE NOT child AND context>=0 AND at<=? AND session IN (SELECT value FROM json_each(?)) ORDER BY at')
+      .all(now, JSON.stringify(open.map(({ session }) => session))) as { provider: string; session: string; model: string; context: number }[];
+    db.exec('COMMIT');
+    const recent = new Map<string, number>(), last = new Map<string, typeof sessions[number]>();
     for (const use of pi) if (use.at >= now - span) add(recent, use.session, use.weight);
     // Decide which dashboard owns an open agent before filtering by provider.
     for (const use of sessions) {
-      if (use.child || use.context < 0) continue;
       const prior = last.get(use.session);
       if (use.context || prior?.provider !== use.provider || prior.model !== use.model) last.set(use.session, use);
     }
