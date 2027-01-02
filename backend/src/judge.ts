@@ -110,11 +110,12 @@ function readFollowUps(value: unknown, drafts: Draft[], most: number): FollowUp[
     return { title: shorten(shownTitle(title), MAX_TITLE), text: draft && item.changed !== true ? draft.text : shorten(line(item?.text), MAX_TEXT), important: item?.important === true, ...(draft?.files.length && { files: draft.files }) };
   }).filter(({ title }, index, all) => title && all.findIndex(other => sameTitle(other.title, title)) === index).slice(0, most);
 }
+const BLOCKS = /^([ \t]*)(`{3,}|~{3,})[^`\n]*\n((?:[^\n]*\n)*?)[ \t]*\2[`~]*[ \t]*$/gm;
 /** What the agent wrote in code blocks of more than one line, oldest first, if it can become a task. */
 export function draftedTasks(messages: Pick<Message, 'from' | 'text'>[]): Draft[] {
   return messages.filter(({ from }) => from === 'agent').flatMap(({ text: message }) => {
-    const whole = message.replaceAll('\r\n', '\n'), blocks = [...whole.matchAll(/^([ \t]*)(`{3,}|~{3,})[^`\n]*\n((?:[^\n]*\n)*?)[ \t]*\2[`~]*[ \t]*$/gm)].filter(([, , , block]) => block.trim().includes('\n'));
-    const files = listedFiles([...blocks, undefined].map((block, i) => whole.slice(i ? blocks[i - 1].index + blocks[i - 1][0].length : 0, block?.index)));
+    const whole = message.replaceAll('\r\n', '\n'), blocks = [...whole.matchAll(BLOCKS)].filter(([, , , block]) => block.trim().includes('\n'));
+    const files = listedFiles([...blocks, undefined].map((block, i) => whole.slice(i ? blocks[i - 1].index + blocks[i - 1][0].length : 0, block?.index).replace(BLOCKS, '')));
     return blocks.flatMap(([, indent, , block], i) => {
       try { return [{ text: validate_text(block.replaceAll(new RegExp(`^[ \\t]{0,${indent.length}}`, 'gm'), ''), MAX_DRAFT), files: files[i] }]; }
       catch { return []; } // Too long, or with characters a task cannot hold.

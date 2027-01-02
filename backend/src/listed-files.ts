@@ -12,7 +12,8 @@ const LINKS = /\]\([ \t]*(?:<((?:file:\/\/|~\/|\/(?!\/))[^<>]*)>|((?:file:\/\/|~
 /** A line that begins something new: a heading, "Draft 2", or a numbered point that is not just a file. */
 const BEGINS = /^[\s>]*[*_]*(?:#+\s+(?![*_]*(?:attach|files?\b|images?\b|pictures?\b|screenshots?\b))|(?:\d+|[a-z])[.)][\s*_]+(?!!?\[)|(?:draft|task)\b(?!'))/i;
 /** What stands above a draft without a heading of its own. */
-const LABEL = /^[\s>]*[*_]*(?:tag|title|text)\b/i;
+const LABEL = /^[\s>]*[*_]*(?:tag|title|text)\b|\b(?:second|third|fourth|fifth|next)\s+(?:draft|task|one)\b/i;
+const EXCLUDED = /(?:\b(?:no|not|never|without|cannot)|n['’]t)\s+(?:\w+\s+)?attach/i;
 
 function localPath(target: string): string | undefined {
   let path = target.trim().replace(/^file:\/\/(?:localhost(?=\/))?/i, '').replace(/(\.\w+)#.*$/, '$1');
@@ -26,7 +27,8 @@ const paths = (lines: string[]) => [...new Set(lines.flatMap(line => [...line.ma
  * where its introduction says that they are attached: taken for the draft before it, they would end up in the wrong task. */
 export function listedFiles(gaps: string[]): string[][] {
   const split = gaps.map((gap, i) => {
-    const lines = gap.split('\n'), first = i === 0, last = i === gaps.length - 1;
+    // A link in code is an example.
+    const lines = gap.split('\n').map(line => EXCLUDED.test(line) ? '-' : line.replace(/(`+)(?:(?!\1).)*\1/g, code => code.includes('](') ? '' : code)), first = i === 0, last = i === gaps.length - 1;
     let end = lines.findIndex(line => BEGINS.test(line)), start = lines.findLastIndex(line => BEGINS.test(line));
     if (end < 0 && !first && !last) {
       // The last line can lead to the next draft, too: "For the second one, attach …:".

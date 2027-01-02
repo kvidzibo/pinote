@@ -50,7 +50,7 @@ const missingChain='This task chain no longer exists.';
 const titleSQL=(text:string)=>`substr(${text},1,instr(${text}||char(10),char(10))-1)`;
 const shortTitle=(title:string)=>[...title].slice(0,200).join('');
 /** A suggested task as it is created, without its files. */
-const followUpText=(id:Id,followed:string,title:string,text:string)=>[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${followed}`].join('\n\n');
+const followUpText=(id:Id,followed:string,title:string,text:string)=>[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(followed))}`].join('\n\n').trimEnd();
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
 function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
@@ -573,15 +573,16 @@ export class Store {
       const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
       this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
       this.run("UPDATE suggested_tasks SET run='' WHERE note_id=? AND created_id IS NULL",id);
+      const followed=this.get(id).text; // Once it changes, the verdict is outdated, and none of these are created.
       for(const {title,text,important,files=[]} of tasks) {
         const choice=before.get(caseFold(title));
         if(choice) this.run('DELETE FROM suggested_tasks WHERE id=?',choice.id);
-        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked,files) VALUES (?,?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked),files.length?JSON.stringify(this.keepFiles(followUpText(id,'x'.repeat(200),title,text),files)):null);
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked,files) VALUES (?,?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked),files.length?JSON.stringify(this.keepFiles(followUpText(id,followed,title,text),files)):null);
       }
       return this.suggestions(id,run);
     });
   }
-  /** Stores what a suggested task brings, as /tmp may be empty by the time it is created. `body` is its text, as long as it can get. */
+  /** Stores what a suggested task brings, as /tmp may be empty by the time it is created. `body` is the rest of its text. */
   private keepFiles(body:string,files:ListedFile[]):SuggestedFile[] {
     return files.map(({path,preview,problem})=>{
       const name=fileName(path), add=(next:string)=>{ const text=validate_text(next).slice(body.length); body+=text; return text; };
@@ -603,7 +604,7 @@ export class Store {
     const ticked=run===undefined?[]:this.suggestions(id,run).filter(task=>task.ticked);
     if(!ticked.length) return;
     const tasks=ticked.map(({id:suggestion,title,text,files=[]})=>{
-      const body=followUpText(id,shortTitle(taskTitle(note.text)),title,text)+files.map(file=>file.text).join('');
+      const body=followUpText(id,note.text,title,text)+files.map(file=>file.text).join('');
       const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{related:id});
       this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
       return {id:Number(created),title};

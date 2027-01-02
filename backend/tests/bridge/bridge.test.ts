@@ -578,7 +578,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   LocalStore.recordRun(paths.database, { id: 'less', task: Number(less.id), file, started: now, finished: now + runs * 1000, usd: null }); LocalStore.recordStop(paths.database, Number(less.id), 'less');
   const now2 = store.get(less.id); await call('judge', { id: Number(less.id), revision: now2.updated_at, run: 'less', content: judgedContent({ started: store.last_start(less.id), tag: now2.tag, text: now2.text, agent_notes: now2.agent_notes }), model: 'hosted/large', prs: [] }); assert.deepEqual([input().task, input().specs], [less.text, undefined]);
   // A file the task has no room for is not kept.
-  store.prune_images([]); mkdirSync(files); const many = Array.from({ length: 8 }, (_, i) => join(files, `${i}.png`)); many.forEach((path, i) => writeFileSync(path, png(10 + i))); undo(); says({ to_read: true, follow_ups: [short('Long')] });
+  store.prune_images([]); mkdirSync(files); const many = Array.from({ length: 12 }, (_, i) => join(files, `${i}.png`)); many.forEach((path, i) => writeFileSync(path, png(10 + i))); undo(); says({ to_read: true, follow_ups: [short('Long')] });
   await judged({}, `${block('Long\n' + 'x '.repeat(15_980))}\n${many.map(path => `![](${path})`).join('\n')}`); const problems = store.suggestions(id).at(-1)!.files!.map(({ problem }) => problem);
   assert.ok(!problems[0] && problems.at(-1) === 'Note text cannot exceed 32768 characters'); assert.deepEqual(store.prune_images([]), []); rmSync(files, { recursive: true });
   // Once a suggestion is gone, so are its files.

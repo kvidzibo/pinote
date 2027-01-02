@@ -57,6 +57,9 @@ test('a draft gets the local files listed with it, below it or in its introducti
   assert.deepEqual(files('## Task 1', block('One'), 'Attach: [one](/tmp/one.md)', '## Task 2', 'See [the page](/tmp/page.md).', block('Two'), '![Two](/tmp/two.png)'), [['/tmp/one.md'], ['/tmp/two.png']]);
   assert.deepEqual(files('**Tag:** a', '**Attachment:** [one](/tmp/one.md)', '**Text:**', block('One'), '**Tag:** a', '**Attachment:** [two](/tmp/two.md)', '**Text:**', block('Two')), [['/tmp/one.md'], ['/tmp/two.md']]);
   assert.deepEqual(files(block('One'), '![One](/tmp/one.png)', 'For the second, attach [two](/tmp/two.md):', block('Two')), [['/tmp/one.png'], ['/tmp/two.md']]);
+  assert.deepEqual(files(block('One'), 'For the second task, attach:', '- [two](/tmp/two.md)', block('Two')), [[], ['/tmp/two.md']]);
+  // Neither examples nor what is left out.
+  assert.deepEqual(files('**Draft 1**. Do not attach [private](/tmp/private.md). ', block('One'), 'Write `[x](/tmp/x.md)`, as in [`one.md`](/tmp/one.md) and [`1.md`](/tmp/1.md):', '```', '[y](/tmp/y.md)', '```', "- Wasn't attached: [z](/tmp/z.md)"), [['/tmp/one.md', '/tmp/1.md']]);
   assert.deepEqual(files(block('One'), 'Attachments:', '- [one](/tmp/one.md)', block('Two')), [['/tmp/one.md'], []]);
 });
 
