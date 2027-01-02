@@ -105,6 +105,8 @@ export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
+  /** The prompt left in a resumed session's editor, to send once Pi has started. */
+  let resumePrompt: { task: number; text: string } | undefined;
   let autostart: 'context' | { text: string; command?: 'task' | 'personal' } | undefined;
   let latestContextOnly = false, turnStarted = false;
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
@@ -404,7 +406,7 @@ export default function pinote(pi: ExtensionAPI): void {
     live.stop(); background.stop(); alerts.stop(); phone = undefined; turnStarted = false;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
-    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
+    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined; resumePrompt = undefined;
     ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
@@ -456,7 +458,7 @@ export default function pinote(pi: ExtensionAPI): void {
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string } | undefined;
       let resumed: typeof launch; // The task Electron resumed this session for.
-      let prompt: string | undefined, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
+      let prompt: string | undefined, send = false, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -473,6 +475,7 @@ export default function pinote(pi: ExtensionAPI): void {
             liveToken = parsed.live;
           }
           const draft = resume ? parsed.draft : parsed.prompt;
+          send = resume && parsed.send === true;
           if (draft !== undefined) {
             if (typeof draft !== 'string' || [...draft].length > 4000) throw new Error('Invalid launch prompt');
             prompt = editorText(draft);
@@ -579,7 +582,10 @@ export default function pinote(pi: ExtensionAPI): void {
       // text, so an edit since the click does not matter there.
       if ((resumed ? selected === resumed.task_id : launch) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
         if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
-        else ctx.ui.setEditorText(prompt);
+        else {
+          ctx.ui.setEditorText(prompt);
+          if (resumed && send) resumePrompt = { task: resumed.task_id, text: ctx.ui.getEditorText() };
+        }
       }
       if (typeof selected === 'number' && (reason === 'new' || launch && selected === launch.task_id)) startupTask = selected;
     } catch (error) {
@@ -611,6 +617,19 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
+    const resumed = resumePrompt; resumePrompt = undefined;
+    if (resumed && session) {
+      const current = session.current(), owner = session;
+      // As long as autostart waits. Whatever happened meanwhile goes first: the prompt then stays a draft.
+      setTimeout(() => {
+        if (!current()) return;
+        const kept = owner.view?.state.selectedId !== resumed.task ? 'another task is selected' : turnStarted || !ctx.isIdle() ? 'a turn has started' : ctx.ui.getEditorText() !== resumed.text ? 'the editor changed' : undefined;
+        logLine(`Task ${resumed.task}: resumed session ${kept ? `not continued by itself, as ${kept}` : 'continues by itself'}`);
+        if (kept) return;
+        ctx.ui.setEditorText('');
+        pi.sendUserMessage(resumed.text, { deliverAs: 'followUp' });
+      }, 1000).unref();
+    }
     const id = startupTask, run = autostart, remote = phone;
     phone = undefined;
     startupTask = undefined; autostart = undefined;

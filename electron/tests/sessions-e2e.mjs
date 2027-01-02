@@ -154,6 +154,7 @@ try {
     await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.press('Space'); await act('Link follow-ups').press('Space');
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
     assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>{ const state = await saved(); return state.acceptClosesPi===true && state.judgeLinksFollowUps===true; },'Accept closes Pi and Link follow-ups are saved'); await shot('accept-closes-pi');
+    const continues = kittyPane.getByRole('checkbox',{name:'Continue resumed sessions',exact:true}); assert.equal(await continues.isChecked(),false); await continues.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).resumeContinues===true,'Continue resumed sessions is saved'); await shot('resume-continues');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -191,6 +192,9 @@ try {
     const local = (sql, ...values) => { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare(sql).run(...values); db.close(); };
     local('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,0,?)',judged.id,two,iconFile,2147483647,Date.now()+60_000); await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===two,'The other one was used last');
     await writeFile(kittyLog,''); await goes('resumes its Pi session in Kitty').click(); await until(async()=>(await readFile(kittyLog,'utf8')).includes(`":${one}"`),'The session with the question is resumed'); assert.ok(!(await readFile(kittyLog,'utf8')).includes(two)); local('DELETE FROM task_sessions WHERE session=? AND task_id=?',two,judged.id);
+    // Continue resumed sessions is on, but would answer the question.
+    await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===one,'It is the one used last'); await writeFile(kittyLog,''); await until(async()=>{ if ((await readFile(kittyLog,'utf8')).includes('"launch"')) return true; await goes('resumes its Pi session in Kitty').click({timeout:1000}); return false; },'It is resumed again');
+    { const { draft, send } = JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch')).find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',undefined]); }
     await openIn(judged.id); await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
@@ -338,7 +342,7 @@ try {
   assert.equal(await page.getByRole('dialog',{name:'Resume in Kitty',exact:true}).count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
-  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
+  { const { draft, send } = JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',true]); }
   // So does the status on the task's page.
   assert.equal(await lostRow.locator('.task-reason').textContent(),'Its Pi session is closed'); await writeFile(kittyLog,''); await lostRow.locator('.task-title').click({position:{x:5,y:5}});
   const pageStatus = page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}); await pageStatus.waitFor(); await shot('lost-session-page');
@@ -463,8 +467,8 @@ try {
     await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
       .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
-    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
-      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
+    assert.deepEqual(launches.map(({task_id,resume,draft,send})=>({task_id,resume,draft,send})).sort((a,b)=>a.task_id-b.task_id),
+      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue',send:true})),'A session shared by two tasks opens once');
     await page.locator('.resume-all').waitFor({state:'detached'});
     // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
     await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);

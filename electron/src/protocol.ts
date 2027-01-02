@@ -102,7 +102,7 @@ export type Operations = {
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   // `ownStartCommand` marks a start command set on the task itself: it runs whatever Pi's Start priority is.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; /** Leaves the focus where it is. */ background?: true }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; /** Only with `resume`: Pi sends the prompt itself. */ send?: true; /** Leaves the focus where it is. */ background?: true }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
@@ -643,6 +643,8 @@ export type UIState = LaunchSelection & {
   judgeStatusHidden?: true;
   /** Accept & mark Done also closes the Pi that has the task. */
   acceptClosesPi?: boolean;
+  /** Resuming a closed session sends `continue` instead of leaving it in the editor. */
+  resumeContinues?: boolean;
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */

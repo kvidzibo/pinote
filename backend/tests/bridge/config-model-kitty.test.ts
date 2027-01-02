@@ -197,9 +197,11 @@ test('Resume hands the task to its session', async () => {
   const handoff = () => tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK='));
   assert.equal((await run()).ok, true);
   assert.deepEqual(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)), { task_id: Number(id), updated_at: store(s => s.get(id)).updated_at, resume });
-  for (const bad of [{ resume: '' }, { handoff: false }, { startCommand: 'go' }]) assert.equal((await run(bad)).ok, false);
+  for (const bad of [{ resume: '' }, { handoff: false }, { startCommand: 'go' }, { send: true }]) assert.equal((await run(bad)).ok, false);
   assert.equal((await run({ prompt: 'continue' })).ok, true);
   assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).draft, 'continue');
+  assert.equal((await run({ prompt: 'continue', send: true })).ok, true);
+  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).send, true);
 });
 test('Resume reuses an idle pane of a tab named after the task', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.

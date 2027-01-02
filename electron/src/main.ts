@@ -650,7 +650,7 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { created: string; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { created: string; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; asked?: string; settled: number }>();
   /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart. */
   const launchSelection = (task: number, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
     const { kittyStartCommand, launchModel, launchThinking, launchJudge } = saved, own = saved.taskLaunch?.[task];
@@ -688,7 +688,7 @@ async function boot() {
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
     return { created: note.created_at, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
-      sessions: [...note.pi_sessions, ...(lost ? [lost] : []), ...(asked ? [asked] : [])], lost };
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : []), ...(asked ? [asked] : [])], lost, asked };
   };
   const validAlerts = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id));
   const releaseAlerts = async (id: number, alerts: string[]) => {
@@ -1070,7 +1070,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist(proposal); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'statuses', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'statuses', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi', 'resumeContinues'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1201,10 +1201,13 @@ async function boot() {
         if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
         const wake = (id as { wake?: unknown }).wake;
         if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
+        // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or text the user sent starts a turn. That text waits for an empty editor.
+        // The judge left a question there to the user: "continue" must not go out as the answer.
+        const asks = resume === settled.asked, goOn = resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task), send = goOn && !asks && !!state.resumeContinues && supportsBackend(identity.version, 141);
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
-          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or text the user sent starts a turn. That text waits for an empty editor.
-          ...(resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task) && { prompt: 'continue' }),
+          ...(goOn && { prompt: 'continue' }), ...(send && { send }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
+        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${!state.resumeContinues ? '' : asks ? ', as the judge left a question there to the user' : ', as sending needs Pinote 0.141.0 or newer'}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);
         return resumed;
