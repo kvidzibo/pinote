@@ -254,7 +254,8 @@ export default function pinote(pi: ExtensionAPI): void {
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
     const { id, task, finished } = run; run = undefined;
-    writeLocal(`agent stop of task ${task}`, () => stopped ? LocalStore.recordStop(database(), task, id, finished) : LocalStore.recordInterruption(database(), task, id));
+    // A run a background job will wake only ends for now, as in a reload: nothing may be done about it meanwhile.
+    if (stopped || !background.waiting) writeLocal(`agent stop of task ${task}`, () => stopped ? LocalStore.recordStop(database(), task, id, finished) : LocalStore.recordInterruption(database(), task, id));
     // Text already waiting in the editor counts for this stop too, also if the user interrupted it: they can have it judged.
     if (ordinaryTask(ctx) === task && saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false);
   };
