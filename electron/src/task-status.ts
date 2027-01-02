@@ -1,4 +1,4 @@
-import type { TaskOutlook, TaskVerdict, WatcherAlert } from './protocol.ts';
+import type { OpenQuestion, TaskOutlook, TaskVerdict, WatcherAlert } from './protocol.ts';
 
 /** What a click opens: the task page, the alert's menu, the alert session, the closed session or the task's Kitty tab. */
 export type Opens = 'page' | 'alert' | 'session' | 'resume' | 'kitty';
@@ -122,6 +122,8 @@ export type StatusFacts = {
   closed?: boolean;
   /** A running Pi has the task open. */
   open?: boolean;
+  /** The state of the session with the judge's question, which need not be the one used last. */
+  asked?: OpenQuestion['session'];
 };
 export type Situated = { situation: Situation; opens: Opens; since?: number };
 
@@ -129,15 +131,16 @@ export type Situated = { situation: Situation; opens: Opens; since?: number };
 const inHand = ({ session, waiting, open, waitsFor, sends }: WatcherAlert): boolean =>
   session ? session.state === 'queued' || session.state === 'own' && (!waiting || open || !!sends) : waiting ? open : !!(waitsFor || sends);
 
-/** The task's own Pi session, or its page without one to go to. */
-const ownSession = ({ closed, open }: Pick<StatusFacts, 'closed' | 'open'>): Opens => closed ? 'resume' : open ? 'kitty' : 'page';
+/** The task's own Pi session, the one with the judge's question if there is any, or its page without one to go to. */
+const ownSession = ({ closed, open, asked }: Pick<StatusFacts, 'closed' | 'open' | 'asked'>): Opens =>
+  (asked ? asked === 'closed' : closed) ? 'resume' : open && (!asked || asked === 'open') ? 'kitty' : 'page';
 /** What a click on a task's status opens, as set for that status. */
 export function opensFor({ opens }: Situated, status: Pick<TaskStatus, 'click'>, facts: StatusFacts): Opens {
   const click = statusClick(status); return click === 'page' ? 'page' : click === 'kitty' ? ownSession(facts) : opens;
 }
 
 /** The one situation of a task: the first that is true counts. */
-export function situationOf({ complete, running, finished, outlook = { task: 0 }, verdict, alert, closed, open }: StatusFacts): Situated | undefined {
+export function situationOf({ complete, running, finished, outlook = { task: 0 }, verdict, alert, closed, open, asked }: StatusFacts): Situated | undefined {
   const { stopped, touched, next, left } = outlook, session = alert?.session?.state, current = stopped !== undefined && verdict && !verdict.outdated ? verdict : undefined;
   const is = (situation: Situation, opens: Opens, since?: number): Situated => ({ situation, opens, ...(since !== undefined && { since }) });
   const works = running ?? outlook.works;
@@ -150,7 +153,7 @@ export function situationOf({ complete, running, finished, outlook = { task: 0 }
   // Something needs you.
   if (alert && !inHand(alert)) return is('fix', 'alert', alert.since ?? stopped ?? finished);
   // The judge's question is answered in the session. Any other verdict left to you is about what Pinote may do.
-  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', current?.verdict === 'needs_user' ? ownSession({ closed, open }) : 'page', current?.at ?? stopped);
+  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', current?.verdict === 'needs_user' ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
   if (complete) return is('complete', 'page', finished);
   // Something comes by itself, unless you typed since the stop: Pinote then does nothing.
   if (!touched) {

@@ -187,6 +187,10 @@ try {
     // The question is answered in the session: its tab, or the task page for a Pi that is not in Kitty.
     const openIn = task => until(async()=>{ LocalStore.openTask(database,one,file,task); return true; },'The session is recorded'), goes = text => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=needs][title$="Click: ${text}"]`);
     await openIn(judged.id); await openIn(undefined); await goes('resumes its Pi session in Kitty').waitFor();
+    // Another session used the task last, but did not ask.
+    const local = (sql, ...values) => { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare(sql).run(...values); db.close(); };
+    local('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,0,?)',judged.id,two,iconFile,2147483647,Date.now()+60_000); await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===two,'The other one was used last');
+    await writeFile(kittyLog,''); await goes('resumes its Pi session in Kitty').click(); await until(async()=>(await readFile(kittyLog,'utf8')).includes(`":${one}"`),'The session with the question is resumed'); assert.ok(!(await readFile(kittyLog,'utf8')).includes(two)); local('DELETE FROM task_sessions WHERE session=? AND task_id=?',two,judged.id);
     await openIn(judged.id); await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');

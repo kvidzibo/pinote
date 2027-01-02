@@ -1153,8 +1153,8 @@ a stopped agent has none until the watchers run.
 
 Unless you [choose another place](#your-own-statuses), a click goes where you can act: to the task page for a review or
 a verdict Pinote may not act on, to the [alert's menu](#alert-session), to the alert session when it works or asks, to the
-closed Pi session, which it resumes, and otherwise to the task's Kitty tab. So a question of the judge goes to the task's Pi
-session, or to the task page if that session is gone or not in Kitty. The task page shows the alert and the verdict as well,
+closed Pi session, which it resumes, and otherwise to the task's Kitty tab. A question of the judge goes to the Pi session it is
+about, or to the task page if that session is gone, not in Kitty or on another task. The task page shows the alert and the verdict as well,
 and opens the alert's menu. There, the status is a button only when it stands for a closed session, which it resumes,
 wherever a click in the list goes.
 

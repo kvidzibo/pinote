@@ -79,6 +79,8 @@ test('a task has one status: who is next on it', () => {
     ['Judge asks, session open', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), open: true }, 'Needs you', 'needs-you', 'kitty'],
     ['Judge asks, session closed', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), closed: true }, 'Needs you', 'needs-you', 'resume'],
     ['Judge asks, session gone', { ...ended({ left: 'decide' }), verdict: verdict('needs_user') }, 'Needs you', 'needs-you', 'page'],
+    ['Judge asks in a closed session, another has the task', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), open: true, asked: 'closed' }, 'Needs you', 'needs-you', 'resume'],
+    ['Judge asks in a session now on another task', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), closed: true, asked: 'busy' }, 'Needs you', 'needs-you', 'page'],
     ['Finished, open PR, merging off or allowed after the verdict', { ...ended({ left: 'merging approved PRs is off' }), verdict: verdict('finished'), open: true }, 'Needs you', 'needs-you', 'page'],
     ['Finished, no open PR, merging off', { ...ended({ next: { why: 'Pinote marks it Done' } }), verdict: verdict('finished') }, 'Waiting', 'judge', 'page'],
     ['Agent can go on, being sent or resumed', { ...ended({ next: { why: 'Pinote sends its agent back' } }), verdict: verdict('send_back'), closed: true }, 'Waiting', 'judge', 'page'],
@@ -106,7 +108,7 @@ test('a task has one status: who is next on it', () => {
     const found = situationOf(facts);
     assert.equal(status(facts), expected, name); assert.equal(found?.situation, situation, name); assert.equal(found?.opens, opens, name);
     if (!found) continue;
-    for (const [click, goes] of [[undefined, opens], ['folder', opens], ['page', 'page'], ['kitty', facts.closed ? 'resume' : facts.open ? 'kitty' : 'page']]) {
+    for (const [click, goes] of [[undefined, opens], ['folder', opens], ['page', 'page'], ['kitty', facts.asked ? opens : facts.closed ? 'resume' : facts.open ? 'kitty' : 'page']]) {
       assert.equal(opensFor(found, { click }, facts), goes, `${name}, Click: ${click}`); assert.ok(clickOpens(found.situation, { click }).includes(goes as Opens), `Settings tell where a click goes: ${name}, ${click}`);
     }
   }

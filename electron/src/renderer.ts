@@ -2913,9 +2913,10 @@ function statusOf(task: Task): ShownStatus | undefined {
   if (!isProgress(task)) return;
   const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
   const facts: StatusFacts = { complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
-    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: !!active?.openTasks?.includes(task.id) };
-  const found = situationOf(facts), status = found && statusFor(found.situation, statusList());
-  return found && status && { ...found, status, opens: opensFor(found, status, facts) };
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: !!active?.openTasks?.includes(task.id), asked: openQuestion(task)?.session };
+  const found = situationOf(facts); if (!found) return;
+  const status = statusFor(found.situation, statusList());
+  return { ...found, status, opens: opensFor(found, status, facts) };
 }
 /** Why a task has its status, in words that follow the status name. */
 function statusReason(task: Task, { situation }: Situated): string {
@@ -2989,7 +2990,7 @@ async function openStatus(task: Task, onPage = false): Promise<void> {
     case 'page': return openReview(task, '[data-row-element="status"]');
     case 'alert': return alertMenu(task);
     case 'session': return openAlertSession();
-    case 'resume': api.logUse('action', 'resume'); return resumeSession(task, active?.lostSessions?.[task.id]);
+    case 'resume': api.logUse('action', 'resume'); return resumeSession(task, openQuestion(task)?.resume ?? active?.lostSessions?.[task.id]);
     case 'kitty':
       // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
       if (!await goToKitty(task.id) && !closing && (found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
