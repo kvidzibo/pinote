@@ -101,15 +101,17 @@ test('branch-only restoration, selections saved by the former HTTP client and in
 });
 
 test('a read reloads the view only when it finds the selected task gone', async () => {
-  let task: unknown = { id: 7 };
-  const h = harness({ tool: async () => ({ result: task }), view: async (meta) => { h.metas.push(meta); return view(task ? (meta[UI_CONTEXT] as SavedState).state : { selectedId: null }); } });
+  const { prepareStartupTask } = await import('../extension/ui.ts');
+  const text = `Task ![](pinote:sha256-${'a'.repeat(64)})`;
+  let task: unknown = { id: 7, text };
+  const h = harness({ tool: async (name) => { if (name === 'get_image') task = null; return { result: task }; }, view: async (meta) => { h.metas.push(meta); return view(task ? (meta[UI_CONTEXT] as SavedState).state : { selectedId: null }); } });
   await h.session.start([{ type: 'custom', customType: ENTRY_TYPE, data: { scope: SCOPE, contextId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 7 } } }], 'reads');
   const views = h.metas.length;
   await h.session.tool('get_current', {});
   assert.equal(h.metas.length, views);
-  task = null;
-  await h.session.tool('get_current', {});
-  assert.equal(h.session.snapshot()?.state.selectedId, null, 'Nothing more is sent for a task completed elsewhere');
+  await prepareStartupTask({} as any, {} as any, h.session, 7);
+  assert.equal(task, null, 'The task is completed elsewhere while its image loads');
+  assert.equal(h.session.snapshot()?.state.selectedId, null, 'No prompt is sent for it');
   await h.session.stop();
 });
 

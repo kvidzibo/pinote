@@ -340,6 +340,8 @@ export async function prepareStartupTask(pi: ExtensionAPI, ctx: ExtensionContext
       const resized = typeof mime === 'string' && typeof data === 'string' && await resizeImage(Buffer.from(data, 'base64'), mime, { maxWidth: 1200, maxHeight: 1200 });
       if (resized) images[hash] = { mime: resized.mimeType, data: resized.data };
     } catch { /* Placeholder. */ }
+    // Deselects a task completed while its images loaded, so that no prompt follows.
+    await session.tool('get_current', {});
     return () => pi.appendEntry(STARTUP_TASK, Object.keys(images).length ? { id, text, images } : { id, text });
   } catch {
     if (current()) ctx.ui.notify('Pinote: could not display the selected task text.', 'warning');
