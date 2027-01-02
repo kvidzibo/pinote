@@ -4153,7 +4153,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (control) control.disabled = blocked();
     const asked = answers ? openQuestion(task) : undefined, note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
       : !subject() ? 'Cannot be sent now, as nothing waits for your text · draft is kept'
-      : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + (asked.replaces ? ', instead of your earlier answer that was never taken' : '') + ' · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
+      : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + ' · ' : ''}${active?.untaken?.includes(id) ? 'Replaces your earlier text, which its session has not taken · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
     if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {

@@ -530,7 +530,8 @@ test('an answer to what the judge left to the user goes to its session once, and
   assert.notEqual(db.prepare('SELECT started FROM requested_changes').get()!.started, store.last_start(id));
   // It counts as the user's input, and the agent goes on.
   assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file)); assert.equal((await question()).sent, true, 'Until it does');
-  db.exec('UPDATE requested_changes SET taken=NULL'); asks('between', Date.now() + 500); assert.deepEqual(await question(), { run: 'between', session: 'open', replaces: true }, 'Another session went on without it'); assert.ok(LocalStore.takeChanges(paths.database, number, file));
+  db.exec('UPDATE requested_changes SET taken=NULL'); asks('between', Date.now() + 500); assert.deepEqual(await question(), { run: 'between', session: 'open' }, 'Another session went on without it'); assert.deepEqual((await call('snapshot', { view: 'active' })).untaken, [number]);
+  LocalStore.requestChanges(paths.database, number, 'other', 'Later', store.last_start(id), true)(); assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }, 'A failed launch brings it back'); assert.ok(LocalStore.takeChanges(paths.database, number, file));
   asks('two', Date.now() + 1000); assert.deepEqual(await question(), { run: 'two', session: 'open' });
   // The question was about another text.
   const { text, updated_at } = store.get(id); store.edit(id, 'Edited', { expected_updated_at: updated_at }); assert.equal(await question(), undefined); assert.equal((await answer('two')).error.code, 'conflict');
