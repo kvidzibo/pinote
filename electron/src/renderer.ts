@@ -3000,9 +3000,9 @@ async function openStatus(task: Task, onPage = false): Promise<void> {
     case 'session': return openAlertSession();
     case 'resume': api.logUse('action', 'resume'); return resumeSession(task, openQuestion(task)?.resume ?? active?.lostSessions?.[task.id]);
     case 'kitty': {
-      const own = found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty', run = own ? openQuestion(task)?.run : undefined;
+      const asked = openQuestion(task), run = asked?.session === 'open' ? asked.run : undefined;
       // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
-      if (!await (run === undefined ? goToKitty(task.id) : goToAsking(task.id, run)) && !closing && own) openReview(task, '[data-row-element="status"]');
+      if (!await (run === undefined ? goToKitty(task.id) : goToAsking(task.id, run)) && !closing && (run !== undefined || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
     }
   }
 }
