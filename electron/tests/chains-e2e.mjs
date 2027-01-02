@@ -118,7 +118,7 @@ try {
   for (const request of await requests()) assert.deepEqual([request.startCommand,request.ownStartCommand,request.prompt],[{prompt},true,undefined]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);
   // The task without a folder is reported, not started, and opens no folder picker.
-  await until(async()=>(await page.locator('#notice').textContent()).includes('“No folder” was not started: Its tag has no folder. Start it from its row.'),'The failed start is reported');
+  await until(async()=>await page.locator('#notice > span').textContent()==='“No folder” was not started: Its tag has no folder. Start it from its row.','Only the failed start is reported');
   assert.equal(state(folderless),'active'); await page.locator(`.task-row[data-id="${folderless}"]`).waitFor(); await finishedRow(first).waitFor({state:'detached'});
   const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
   assert.match(log,/Startup task list discarded: data changed\n/);
