@@ -683,12 +683,12 @@ async function boot() {
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
-    const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
+    const { notes, tags, lostSessions, questions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id], asked = questions?.[id]?.resume;
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
     return { created: note.created_at, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
-      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : []), ...(asked ? [asked] : [])], lost };
   };
   const validAlerts = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id));
   const releaseAlerts = async (id: number, alerts: string[]) => {
@@ -711,7 +711,7 @@ async function boot() {
     return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }), ...(supportsBackend(identity.version, 134) && { links }), ...(supportsBackend(identity.version, 137) && { accepts }), ...(supportsBackend(identity.version, 138) && { startsEarly }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
       ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task),
-      ...(supportsBackend(identity.version, 140) && { asks: !!model && !durableState.judgeOff }) };
+      ...(supportsBackend(identity.version, 143) && { asks: !!model && !durableState.judgeOff }) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -768,15 +768,15 @@ async function boot() {
   };
   let outlooks = new Map<number, string>();
   // Text for the open session of a reopened task: it looks for it when told, at rest. By task, when it was sent.
-  const changesSent = new Map<number, { at: number; asked: number; noticed?: true }>();
+  const changesSent = new Map<number, { at: number; asked: number; answer?: true; noticed?: true }>();
   const followChanges = () => {
     for (const [id, sent] of changesSent) try {
-      if (!LocalStore.changesWait(database, id)) { changesSent.delete(id); log(`Requested changes of task ${id} taken by its Pi session`); continue; }
+      if (!LocalStore.changesWait(database, id)) { changesSent.delete(id); log(`${sent.answer ? 'Answer about' : 'Requested changes of'} task ${id} taken by its Pi session`); continue; }
       const now = Date.now();
       if (now - sent.asked > 30_000) { sent.asked = now; watching?.refreshSessions(); }
       if (now - sent.at < 60_000 || sent.noticed) continue;
-      sent.noticed = true; log(`Requested changes of task ${id} not taken by its Pi session yet`);
-      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your changes yet. It does once it is idle with an empty editor. If it was opened before pi-note 0.153.0, run /reload there.`);
+      sent.noticed = true; log(`${sent.answer ? 'Answer about' : 'Requested changes of'} task ${id} not taken by its Pi session yet`);
+      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your ${sent.answer ? 'answer' : 'changes'} yet. It does once it is idle with an empty editor. ${sent.answer ? 'This needs pi-note 0.170.0: update an older one, then run /reload there.' : 'If it was opened before pi-note 0.153.0, run /reload there.'}`);
     } catch { /* Busy: the next tick looks again. */ }
   };
   const waitingAlert = async (id: number) => {
@@ -829,7 +829,7 @@ async function boot() {
           const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
           log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
         }
-        if (op === 'judge_try' && supportsBackend(identity.version, 133)) params = { ...params as Operations['judge_try']['params'], tasks: true };
+        if (op === 'judge_try' && supportsBackend(identity.version, 133)) params = { ...params as Operations['judge_try']['params'], tasks: true, ...(supportsBackend(identity.version, 142) && { accepted: true }) };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
           await stateWrites.catch(() => {});
@@ -1001,7 +1001,7 @@ async function boot() {
     'judge-once': (_event, id: unknown, on: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || typeof on !== 'boolean') throw new Error('Invalid task');
       if (closing || readonly || state.warning) throw new Error('Nothing was saved: Pinote is locked or closing.');
-      if (!supportsBackend(identity.version, 140)) throw new Error('Judging a task once needs Pinote 0.140.0 or newer.');
+      if (!supportsBackend(identity.version, 143)) throw new Error('Judging a task once needs Pinote 0.143.0 or newer.');
       // At once, if nothing else is judged.
       if (judge.request(id, on) && on) void judge.tick().catch(error => logFailure('Stopped agents were not judged', error));
     },
@@ -1078,7 +1078,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist(proposal); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'statuses', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'statuses', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi', 'resumeContinues'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1087,7 +1087,7 @@ async function boot() {
       const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeStartsEarly, judgeLinksFollowUps, judgeSendsSince, judgeResumes, judgeAccepts, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
         Object.entries({ 'start next step': judgeStartsNext, 'start it before the review': judgeStartsEarly, 'link follow-ups': judgeLinksFollowUps, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'accept suggestions': judgeAccepts }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
-      if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, on }) => `${id}${hidden ? ' (hidden)' : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
+      if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, click, on }) => `${id}${hidden ? ' (hidden)' : ''}${click ? ` (click: ${click})` : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: alerts ${own?.auto === 'judge' ? 'as the judge decides' : own?.auto ? 'to the alert session' : 'only marked'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}, own agent up to ${own?.ownTokens ?? ALERT_DEFAULTS.ownTokens} tokens, cache ${own?.cacheMinutes ?? ALERT_DEFAULTS.cacheMinutes} min, ${own?.tries ?? ALERT_DEFAULTS.tries} tries a day`);
@@ -1116,10 +1116,10 @@ async function boot() {
       const { command, launchModel, launchThinking, piLaunch } = actionOptions({ ...(own ? action : KITTY_ACTION), mode: 'kitty' }, launchSelection(id, note.created_at, note.tag, saved), saved);
       const response = await callBackend('request_changes', { ...request, command, ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }), ...(piLaunch && { piLaunch }),
         ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) }) as Result<Operations['request_changes']['result']>;
-      if (!response.ok) { log(`Changes to task ${id} not sent: backend error ${response.error.code}`); return response; }
-      const { session } = response.result;
-      log(`User requested changes to task ${id}: ${session === 'open' ? 'left for its open Pi session' : session === 'closed' ? 'its Pi session was resumed' : 'its Pi session is gone, a new one was started'}`);
-      if (session !== 'gone') { const now = Date.now(); changesSent.set(id, { at: now, asked: now }); watching?.refreshSessions(); }
+      if (!response.ok) { log(`Changes or answer to task ${id} not sent: backend error ${response.error.code}`); return response; }
+      const { session, answer } = response.result;
+      log(`User ${answer ? 'answered what the judge left to them on' : 'requested changes to'} task ${id}: ${session === 'open' ? 'left for its open Pi session' : session === 'closed' ? 'its Pi session was resumed' : 'its Pi session is gone, a new one was started'}`);
+      if (session !== 'gone') { const now = Date.now(); changesSent.set(id, { at: now, asked: now, ...(answer && { answer }) }); watching?.refreshSessions(); }
       return response;
     },
     // A page runs commands only as saved custom actions, through run-action.
@@ -1209,10 +1209,14 @@ async function boot() {
         if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
         const wake = (id as { wake?: unknown }).wake;
         if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
+        // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or text the user sent starts a turn. That text waits for an empty editor.
+        const goOn = resume === settled.lost && !wake && !LocalStore.untaken(database).includes(task) && !await waitingAlert(task),
+          // Read now, as the judge can answer while a folder is picked: "continue" must not go out as the answer to what it left to the user.
+          left = LocalStore.verdicts(database)[task], asks = left?.verdict === 'needs_user' && !left.outdated, send = goOn && !asks && !!state.resumeContinues && supportsBackend(identity.version, 141);
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
-          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert starts a turn.
-          ...(resume === settled.lost && !wake && !await waitingAlert(task) && { prompt: 'continue' }),
+          ...(goOn && { prompt: 'continue' }), ...(send && { send }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
+        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${!state.resumeContinues ? '' : asks ? ', as the judge has a question for the user' : ', as sending needs Pinote 0.141.0 or newer'}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);
         return resumed;

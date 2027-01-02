@@ -10,10 +10,11 @@ export const SETTING_NOTES: Record<string, {
 }> = {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
   'actions/Tasks/#judge': { changed: 'A crossed-out gavel now marks tasks that will not be judged. Click it for one check. Its icon can be changed here.' },
-  'actions/Status/#statuses': { changed: 'New statuses: Judging, while the judge reads a task, and Judge · waiting, while it has yet to. These tasks were Waiting before.' },
+  'actions/Status/#statuses': { changed: 'Click sets where a click on each status goes. New status: Needs you, when the judge leaves a task to you, which was Your turn before. Its click now goes to the Pi session with the question.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
+  'kitty/Show judge status': { changed: 'This line now has the watcher alerts, too, unless the editor is at the top.' },
   'kitty/Reason length': { first: true },
   'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen. A task with a report to read always waits for you.' },
   'kitty/Send agent back': { first: true },

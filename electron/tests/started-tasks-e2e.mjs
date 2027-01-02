@@ -78,6 +78,15 @@ try {
   assert.deepEqual(await Promise.all([plain,works].map(id=>line(id).count())),[0,0]);
   const [tall,low] = await Promise.all([failed,works].map(async id=>(await row(id).boundingBox()).height)); assert.ok(tall-low>=5 && tall-low<=10,`The row grows by ${tall-low}px`);
   assert.ok(await line(asks).evaluate(node=>node.scrollWidth>node.clientWidth && getComputedStyle(node).textOverflow==='ellipsis'),'A long reason is cut');
+  // Its page says the same, until the PR is merged.
+  const verdict = page.locator('.review-page .verdict-line'); await row(done).locator('.task-title').click(); await verdict.waitFor();
+  assert.equal(await verdict.textContent(),'Judge: Finished. Waits until you merge #89. It does what the task asks for.'); await shot('page-waits');
+  // The alert of the other task stands in the judge's line, above the page too.
+  const strip = page.locator('#judge-strip'), alerts = strip.locator('.alert-bar'); await alerts.getByText('1 alert',{exact:true}).waitFor();
+  for (const size of [[420,860],[560,380],[880,860]]) { await resize(...size); assert.ok(await strip.evaluate(node=>node.scrollWidth<=node.clientWidth && !node.querySelector('.alert-parts [inert]')),`The line fits at ${size}`); await shot('strip-'+size[0]); }
+  await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('pr-states'), set = handler => { ipcMain.removeHandler('pr-states'); ipcMain.handle('pr-states',handler); }; globalThis.unmerge = () => set(real);
+    set(async(...args)=>(await real(...args)).map(({states,...rest})=>({...rest,states:Object.fromEntries(Object.entries(states).map(([url,state])=>[url,url.endsWith('/89') ? 'merged' : state]))}))); });
+  await until(async()=>!(await verdict.textContent()).includes('Waits until you merge'),'The line changes with the PR'); await app.evaluate(()=>globalThis.unmerge()); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   // An agent that goes on takes the line away.
   run(asks,null,'again'); await line(asks).waitFor({state:'detached',timeout:20_000}); await aligned('.task-title',5);
   // Settings has it for In progress only. Off, the rows keep one height.
@@ -90,11 +99,11 @@ try {
   await open(); await item().getByRole('checkbox').check(); await leave(); await line(failed).waitFor(); assert.deepEqual((await load()).taskActions.in_progress.shown,{preset:true});
   await closeApp(app); app = undefined;
   // The line stays out where the text of the status has the reason. Without a preset in any of them, none has a place for it.
-  const statuses = defaultStatuses(), { taskLaunch, ...rest } = await load(); statuses[0].text = '{name}: {reason} · {time}'; rest.taskActions.in_progress.row.push('kitty','edit','copy','start','tag','schedule'); rest.taskActions.in_progress.styles = {kitty:'both'};
+  const statuses = defaultStatuses(), { taskLaunch, ...rest } = await load(); statuses[0].text = statuses[1].text = '{name}: {reason} · {time}'; rest.taskActions.in_progress.row.push('kitty','edit','copy','start','tag','schedule'); rest.taskActions.in_progress.styles = {kitty:'both'};
   // The Actions button is off and has its place in front: it only comes to the rows that hide a button.
   rest.taskActions.in_progress.row = ['actions',...rest.taskActions.in_progress.row.filter(id=>id!=='actions')]; rest.taskActions.in_progress.shown = {preset:true,actions:false};
   await writeFile(stateFile,JSON.stringify({...rest,statuses}),{mode:0o600});
-  app = await launchApp({ env }); page = await app.firstWindow(); await row(done).locator('.task-status',{hasText:'Your turn: decision'}).waitFor({timeout:45_000}); assert.deepEqual(await places('.task-reason'),[]); await aligned('.task-title',5); await shot('reason-in-status');
+  app = await launchApp({ env }); page = await app.firstWindow(); await row(done).locator('.task-status',{hasText:'Needs you: decision'}).waitFor({timeout:45_000}); assert.deepEqual(await places('.task-reason'),[]); await aligned('.task-title',5); await shot('reason-in-status');
   assert.deepEqual(await places('.preset, .preset-gap'),[]);
   // Too narrow for every button, all rows keep the same column and lose what stands after the titles.
   for (let width=900;width>=340;width-=14) { await resize(width,860); await aligned('.task-title',5); assert.equal((await places('.task-reason')).length,width<700 && width>=560 ? 2 : 0,`Below 700px a status with a time drops its words, and the line is back: ${width}px`); assert.ok(await page.locator('#checklist .task-content').evaluateAll(rows=>rows.every(row=>row.scrollWidth<=row.clientWidth)),`The rows fit at ${width}px`); if (width===460 || width===340) await shot('crowded-'+width); }

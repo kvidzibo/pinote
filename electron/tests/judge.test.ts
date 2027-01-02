@@ -125,6 +125,24 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   assert.ok(request(1, true)); pass(10); notes.prepare("INSERT INTO events VALUES(1,'done',?)").run(new Date(now).toISOString()); assert.deepEqual([...LocalStore.judgeRequests(database).keys()], [4]);
 });
 
+test('a question the user answered is not judged again before its agent stops again', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(database, '', { mode: 0o600 });
+  const notes = new DatabaseSync(database); t.after(() => notes.close());
+  notes.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY, state TEXT, agent_status TEXT); CREATE TABLE events(note_id INTEGER, action TEXT, occurred_at TEXT); INSERT INTO notes VALUES(1,'in_progress',NULL); INSERT INTO events VALUES(1,'start','then')");
+  const stopped = Date.now() - 10_000, commits = { [url]: head }, other = pr('passing', Date.now(), { head: 'b'.repeat(40) }), lines: string[] = []; let asked = 0;
+  const stop = (run: string, at: number) => { LocalStore.recordRun(database, { id: run, task: 1, file: 'x', started: at - 1, finished: at, usd: null }); LocalStore.recordStop(database, 1, run); };
+  const { tick, upcoming } = judgeRunner({ ...idle, database, settings: () => ({ model: 'x/large', on: () => true }), tasks: () => [{ id: 1, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} }], prs: () => [other], recheck() {},
+    judge: async () => { asked++; return { changed: true }; }, log: line => lines.push(line) });
+  stop('one', stopped); LocalStore.recordVerdict(database, 1, 'one', { verdict: 'needs_user', reason: 'Which?', model: null, thinking: null, usd: null, commits }, 'x');
+  LocalStore.requestChanges(database, 1, 'x', 'The old one', 'then', true);
+  // Another commit makes the verdict outdated, but the answer still waits for its session, or that has yet to begin.
+  await tick(); assert.equal(LocalStore.verdicts(database)[1].outdated, true); assert.equal(asked, 0); assert.match(lines.at(-1)!, /waits for its agent to go on with what you sent/);
+  assert.equal(upcoming()[0].why, 'its agent to go on with what you sent'); assert.ok(LocalStore.takeChanges(database, 1, 'x')); await tick(); assert.equal(asked, 0);
+  stop('two', Date.now() + 1000); other.begunAt = Date.now() + 2000; await tick(); assert.equal(asked, 1);
+});
+
 test('the judge log keeps every try with what led to it and followed, and tells what is judged now or next', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
   let now = Date.now(), linked = [pr('pending', now)], failing = true; const tasks: JudgeTask[] = [1, 2].map(id => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} })), lines: string[] = [], live: (string | undefined)[] = [];

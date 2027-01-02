@@ -21,7 +21,7 @@ import { backgroundWork, childReports, sessionCost } from './extension/local.ts'
 import { LocalStore, RELOAD_MS, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
-import { changesMessage } from './extension/changes-message.ts';
+import { answerMessage, changesMessage } from './extension/changes-message.ts';
 import { JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, logLine, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
@@ -105,6 +105,8 @@ export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
+  /** The prompt left in a resumed session's editor, to send once Pi has started. */
+  let resumePrompt: { task: number; text: string } | undefined;
   let autostart: 'context' | { text: string; command?: 'task' | 'personal' } | undefined;
   let latestContextOnly = false, turnStarted = false;
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
@@ -303,7 +305,7 @@ export default function pinote(pi: ExtensionAPI): void {
       },
     });
   };
-  /** Goes on with a completed task the user wants changed: selects it again, then sends the user's text. At rest only, and never over other work. */
+  /** Goes on with a completed task the user wants changed, or one they answered a question about: selects it again, then sends the user's text. At rest only, and never over other work. */
   let selecting = false;
   const takeChanges = async (ctx: ExtensionContext) => {
     const owner = session, state = owner?.view?.state, file = ctx.sessionManager.getSessionFile();
@@ -321,7 +323,7 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       if (!LocalStore.takeChanges(database(), changes.task, file)) return;
       watcherDispatchPending = true;
-      try { pi.sendUserMessage(changesMessage(changes.task, changes.text), { deliverAs: 'followUp' }); }
+      try { pi.sendUserMessage((changes.answer ? answerMessage : changesMessage)(changes.task, changes.text), { deliverAs: 'followUp' }); }
       catch (error) { watcherDispatchPending = false; LocalStore.takeChanges(database(), changes.task, file, true); throw error; }
     } catch { /* The text waits: the next view tries again. */ }
   };
@@ -405,7 +407,7 @@ export default function pinote(pi: ExtensionAPI): void {
     live.stop(); background.stop(); alerts.stop(); phone = undefined; turnStarted = false;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
-    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
+    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined; resumePrompt = undefined;
     ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
@@ -457,7 +459,7 @@ export default function pinote(pi: ExtensionAPI): void {
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string } | undefined;
       let resumed: typeof launch; // The task Electron resumed this session for.
-      let prompt: string | undefined, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
+      let prompt: string | undefined, send = false, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -474,6 +476,7 @@ export default function pinote(pi: ExtensionAPI): void {
             liveToken = parsed.live;
           }
           const draft = resume ? parsed.draft : parsed.prompt;
+          send = resume && parsed.send === true;
           if (draft !== undefined) {
             if (typeof draft !== 'string' || [...draft].length > 4000) throw new Error('Invalid launch prompt');
             prompt = editorText(draft);
@@ -580,7 +583,10 @@ export default function pinote(pi: ExtensionAPI): void {
       // text, so an edit since the click does not matter there.
       if ((resumed ? selected === resumed.task_id : launch) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
         if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
-        else ctx.ui.setEditorText(prompt);
+        else {
+          ctx.ui.setEditorText(prompt);
+          if (resumed && send) resumePrompt = { task: resumed.task_id, text: ctx.ui.getEditorText() };
+        }
       }
       if (typeof selected === 'number' && (reason === 'new' || launch && selected === launch.task_id)) startupTask = selected;
     } catch (error) {
@@ -612,6 +618,19 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
+    const resumed = resumePrompt; resumePrompt = undefined;
+    if (resumed && session) {
+      const current = session.current(), owner = session;
+      // As long as autostart waits. Whatever happened meanwhile goes first: the prompt then stays a draft.
+      setTimeout(() => {
+        if (!current()) return;
+        const kept = owner.view?.state.selectedId !== resumed.task ? 'another task is selected' : turnStarted || !ctx.isIdle() ? 'a turn has started' : ctx.ui.getEditorText() !== resumed.text ? 'the editor changed' : undefined;
+        logLine(`Task ${resumed.task}: resumed session ${kept ? `not continued by itself, as ${kept}` : 'continues by itself'}`);
+        if (kept) return;
+        ctx.ui.setEditorText('');
+        pi.sendUserMessage(resumed.text, { deliverAs: 'followUp' });
+      }, 1000).unref();
+    }
     const id = startupTask, run = autostart, remote = phone;
     phone = undefined;
     startupTask = undefined; autostart = undefined;
@@ -757,7 +776,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** The same whether or not a task is selected. */
   function cliRule() {
     const command = noteShellCommand();
-    const create = `Pinote: Create tasks only when the user asks. Create as few tasks as possible, each one PR. Group related issues; split only if one agent can't finish within ${taskTokens} tokens of context. Task text: title line, 2-3 bullets of max 5 words on what it will do, blank line, details. Show drafts (tag, full text, every attachment as a Markdown link with its full path, even if shown above) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (\`${command} agent tags\` lists tags). By default, attach images and .md files the task relies on (reports, plans, specs), except files in the repo. Always offer to chain multiple tasks (--after). Manage existing chains with \`${command} chain --help\`.`;
+    const create = `Pinote: Create tasks only when the user asks. Create as few tasks as possible, each one PR. Group related issues; split only if one agent can't finish within ${taskTokens} tokens of context. Task text: title line, 2-3 bullets of max 5 words on what it will do, blank line, details. Show drafts (tag, full text in a code block, every attachment as a Markdown link with its full path, even if shown above) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (\`${command} agent tags\` lists tags). By default, attach images and .md files the task relies on (reports, plans, specs), except files in the repo. Always offer to chain multiple tasks (--after). Manage existing chains with \`${command} chain --help\`.`;
     const fields = (cli && tools?.commands || [])
       .map((field) => `\`${commandUsage(field)}\` – ${field.instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;

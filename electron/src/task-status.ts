@@ -1,4 +1,4 @@
-import type { TaskOutlook, TaskVerdict, WatcherAlert } from './protocol.ts';
+import type { OpenQuestion, TaskOutlook, TaskVerdict, WatcherAlert } from './protocol.ts';
 
 /** What a click opens: the task page, the alert's menu, the alert session, the closed session or the task's Kitty tab. */
 export type Opens = 'page' | 'alert' | 'session' | 'resume' | 'kitty';
@@ -10,7 +10,7 @@ const TABLE = {
   fixing: { label: 'Alert fix running', reason: 'alert fix', opens: ['session'] },
   works: { label: 'Agent works', reason: 'agent works', opens: ['kitty'] },
   fix: { label: 'Alert needs your choice', reason: 'choose who fixes', yours: true, opens: ['alert'] },
-  'needs-you': { label: 'Judge leaves it to you', reason: 'decision', yours: true, opens: ['page'] },
+  'needs-you': { label: 'Judge leaves it to you', reason: 'decision', yours: true, opens: ['kitty', 'resume', 'page'] },
   complete: { label: 'Ready for review', reason: 'finished', yours: true, opens: ['page'] },
   'fix-queued': { label: 'Alert fix queued', reason: 'fix queued', opens: ['alert', 'session'] },
   ci: { label: 'CI running', reason: 'CI', opens: ['kitty'] },
@@ -18,7 +18,7 @@ const TABLE = {
   'judge-next': { label: 'Waits for the judge', reason: 'waiting', opens: ['kitty', 'page'] },
   judge: { label: 'Merge or other step pending', reason: 'finishing', opens: ['kitty', 'page'] },
   closed: { label: 'Session closed', reason: 'session closed', yours: true, opens: ['resume'] },
-  stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty'] },
+  stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty', 'resume', 'page'] },
 } satisfies Record<string, SituationInfo>;
 export type Situation = keyof typeof TABLE;
 export const SITUATIONS: Record<Situation, SituationInfo> = TABLE;
@@ -27,14 +27,20 @@ export const SITUATION_IDS = Object.keys(TABLE) as Situation[];
 export const STATUS_COLORS: Record<string, string> = { amber: 'Amber', green: 'Green', grey: 'Grey', blue: 'Blue', red: 'Red' };
 /** The colour to show for a saved one, which a newer version may have chosen. */
 export const statusInk = (color: string): string => Object.hasOwn(STATUS_COLORS, color) ? color : 'grey';
+/** Where a click on a status can go, by its `click`. Without one, or with one of a newer version, it goes where you can act. */
+export const STATUS_CLICKS: Record<string, string> = { '': 'Where you can act', kitty: 'Kitty tab', page: 'Task page' };
+export const statusClick = ({ click = '' }: Pick<TaskStatus, 'click'>): string => Object.hasOwn(STATUS_CLICKS, click) ? click : '';
+/** What a click can open for a situation in such a status. */
+export const clickOpens = (situation: Situation, status: Pick<TaskStatus, 'click'>): readonly Opens[] => ({ page: ['page'], kitty: ['kitty', 'resume', 'page'] } as Record<string, Opens[]>)[statusClick(status)] ?? SITUATIONS[situation].opens;
 /** How a status looks and which situations it stands for, as saved. `hidden` ones are not in rows. `on` can name situations of a newer version.
  * The order of the list is that of the sort by status; it does not decide which situation counts. */
-export type TaskStatus = { id: string; name: string; text: string; icon: string; color: string; hidden?: true; on: string[] };
+export type TaskStatus = { id: string; name: string; text: string; icon: string; color: string; hidden?: true; click?: string; on: string[] };
 /** What the Status filter offers beside the statuses, so no status can have these ids. */
 export const STATUS_FILTERS = ['all'];
 export const STATUS_LIMITS = { count: 30, name: 64, text: 64 } as const;
 export const defaultStatuses = (): TaskStatus[] => [
-  { id: 'turn', name: 'Your turn', text: '{name} · {time}', icon: 'message-square', color: 'amber', on: ['asks', 'fix', 'needs-you', 'closed', 'stopped'] },
+  { id: 'turn', name: 'Your turn', text: '{name} · {time}', icon: 'message-square', color: 'amber', on: ['asks', 'fix', 'closed', 'stopped'] },
+  { id: 'needs', name: 'Needs you', text: '{name} · {time}', icon: 'message-circle-question-mark', color: 'amber', on: ['needs-you'] },
   { id: 'review', name: 'Review', text: '{name}', icon: 'eye', color: 'green', on: ['complete'] },
   { id: 'judging', name: 'Judging', text: '{name}', icon: 'gavel', color: 'blue', on: ['judging'] },
   { id: 'judge', name: 'Judge · waiting', text: '{name}', icon: 'gavel', color: 'grey', on: ['judge-next'] },
@@ -64,11 +70,11 @@ export function statusProblem({ name, text }: Pick<TaskStatus, 'name' | 'text'>)
 }
 /** What is saved of a list: nothing while it is the default. */
 export function savedStatuses(list: readonly TaskStatus[]): TaskStatus[] | undefined {
-  const tidy = list.map(({ id, name, text, icon, color, hidden, on }) => ({ id, name: name.trim(), text: text.trim(), icon, color, ...(hidden && { hidden }), on: [...on] }));
+  const tidy = list.map(({ id, name, text, icon, color, hidden, click, on }) => ({ id, name: name.trim(), text: text.trim(), icon, color, ...(hidden && { hidden }), ...(click && { click }), on: [...on] }));
   return statusKey(tidy) === statusKey(defaultStatuses()) ? undefined : tidy;
 }
 /** The same for lists that are saved the same. The order of the situations in a status means nothing. */
-export const statusKey = (list: readonly TaskStatus[]): string => JSON.stringify(list.map(({ id, name, text, icon, color, hidden, on }) => [id, name.trim(), text.trim(), icon, color, !!hidden, [...on].sort()]));
+export const statusKey = (list: readonly TaskStatus[]): string => JSON.stringify(list.map(({ id, name, text, icon, color, hidden, click, on }) => [id, name.trim(), text.trim(), icon, color, !!hidden, click ?? '', [...on].sort()]));
 /** Before statuses could be set, each had a slot for its icon in the other icon choices: takes those over. True if there were any. */
 export function adoptStatusIcons(state: { icons?: Record<string, string>; statuses?: TaskStatus[] }): boolean {
   const slots: Record<string, string> = { turn: 'agent-needs_input', review: 'agent-complete', wait: 'agent-assigned', work: 'agent-working' }, icons = state.icons ?? {};
@@ -107,6 +113,8 @@ export function statusText({ name, text }: Pick<TaskStatus, 'name' | 'text'>, re
 export type StatusFacts = {
   /** The judge found it finished, and it waits for you as Agent complete. */
   complete?: boolean;
+  /** Its verdict was only asked for, with Judge off or for a READ ONLY task: the status stays that of a stopped agent. */
+  advised?: boolean;
   /** When its agent's run now began, and when the last one ended. */
   running?: number; finished?: number;
   /** Nothing until the main process knows it: a stopped task then has no status yet. */
@@ -114,6 +122,10 @@ export type StatusFacts = {
   verdict?: Pick<TaskVerdict, 'verdict' | 'outdated' | 'at'>; alert?: WatcherAlert;
   /** No running Pi has the task open, and one of its sessions can be resumed. */
   closed?: boolean;
+  /** A running Pi has the task open; with a question, only one has. */
+  open?: boolean;
+  /** The state of the session with the judge's question, which need not be the one used last. */
+  asked?: OpenQuestion['session'];
 };
 export type Situated = { situation: Situation; opens: Opens; since?: number };
 
@@ -121,8 +133,16 @@ export type Situated = { situation: Situation; opens: Opens; since?: number };
 const inHand = ({ session, waiting, open, waitsFor, sends }: WatcherAlert): boolean =>
   session ? session.state === 'queued' || session.state === 'own' && (!waiting || open || !!sends) : waiting ? open : !!(waitsFor || sends);
 
+/** The task's own Pi session, the one with the judge's question if there is any, or its page without one to go to. */
+const ownSession = ({ closed, open, asked }: Pick<StatusFacts, 'closed' | 'open' | 'asked'>): Opens =>
+  (asked ? asked === 'closed' : closed) ? 'resume' : open && (!asked || asked === 'open') ? 'kitty' : 'page';
+/** What a click on a task's status opens, as set for that status. */
+export function opensFor({ opens }: Situated, status: Pick<TaskStatus, 'click'>, facts: StatusFacts): Opens {
+  const click = statusClick(status); return click === 'page' ? 'page' : click === 'kitty' ? ownSession(facts) : opens;
+}
+
 /** The one situation of a task: the first that is true counts. */
-export function situationOf({ complete, running, finished, outlook = { task: 0 }, verdict, alert, closed }: StatusFacts): Situated | undefined {
+export function situationOf({ complete, advised, running, finished, outlook = { task: 0 }, verdict, alert, closed, open, asked }: StatusFacts): Situated | undefined {
   const { stopped, touched, next, left } = outlook, session = alert?.session?.state, current = stopped !== undefined && verdict && !verdict.outdated ? verdict : undefined;
   const is = (situation: Situation, opens: Opens, since?: number): Situated => ({ situation, opens, ...(since !== undefined && { since }) });
   const works = running ?? outlook.works;
@@ -134,7 +154,8 @@ export function situationOf({ complete, running, finished, outlook = { task: 0 }
   if (works !== undefined || alert?.agentBusy) return is('works', 'kitty', works);
   // Something needs you.
   if (alert && !inHand(alert)) return is('fix', 'alert', alert.since ?? stopped ?? finished);
-  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', 'page', current?.at ?? stopped);
+  // The judge's question is answered in its session, if that is known. Any other verdict left to you is about what Pinote may do.
+  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is(advised ? 'stopped' : 'needs-you', current?.verdict === 'needs_user' && asked ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
   if (complete) return is('complete', 'page', finished);
   // Something comes by itself, unless you typed since the stop: Pinote then does nothing.
   if (!touched) {

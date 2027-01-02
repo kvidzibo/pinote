@@ -154,6 +154,7 @@ try {
     await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.press('Space'); await act('Link follow-ups').press('Space');
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
     assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>{ const state = await saved(); return state.acceptClosesPi===true && state.judgeLinksFollowUps===true; },'Accept closes Pi and Link follow-ups are saved'); await shot('accept-closes-pi');
+    const continues = kittyPane.getByRole('checkbox',{name:'Continue resumed sessions',exact:true}); assert.equal(await continues.isChecked(),false); await continues.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).resumeContinues===true,'Continue resumed sessions is saved'); await shot('resume-continues');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -181,14 +182,44 @@ try {
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
     await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=${status}][title*="${text}"]`), icon = mark('turn','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
-    assert.match(await icon.getAttribute('title'),/^Your turn for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
+    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=${status}][title*="${text}"]`), icon = mark('needs','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
+    assert.match(await icon.getAttribute('title'),/^Needs you for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
     await shot('judge-row'); await says('All fixed.');
-    await selectTaskAction(page,judged.id,'Open task');
+    // The question is answered in the session: its tab, or the task page for a Pi that is not in Kitty.
+    const openIn = task => until(async()=>{ LocalStore.openTask(database,one,file,task); return true; },'The session is recorded'), goes = text => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=needs][title$="Click: ${text}"]`);
+    await openIn(judged.id); await openIn(undefined); await goes('resumes its Pi session in Kitty').waitFor();
+    // Another session used the task last, but did not ask.
+    const local = (sql, ...values) => { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare(sql).run(...values); db.close(); };
+    local('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,0,?)',judged.id,two,iconFile,2147483647,Date.now()+60_000); await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===two,'The other one was used last');
+    await writeFile(kittyLog,''); await goes('resumes its Pi session in Kitty').click(); await until(async()=>(await readFile(kittyLog,'utf8')).includes(`":${one}"`),'The session with the question is resumed'); assert.ok(!(await readFile(kittyLog,'utf8')).includes(two)); local('DELETE FROM task_sessions WHERE session=? AND task_id=?',two,judged.id);
+    // Continue resumed sessions is on, but would answer the question.
+    await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===one,'It is the one used last'); await writeFile(kittyLog,''); await until(async()=>{ if ((await readFile(kittyLog,'utf8')).includes('"launch"')) return true; await goes('resumes its Pi session in Kitty').click({timeout:1000}); return false; },'It is resumed again');
+    { const { draft, send } = JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch')).find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',undefined]); }
+    // With two that have the task open, Kitty could show the one that did not ask.
+    await openIn(judged.id); local('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,?)',judged.id,two,iconFile,process.pid,Date.now()); await goes('opens the task page').waitFor(); local('DELETE FROM task_sessions WHERE session=? AND task_id=?',two,judged.id);
+    await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
+    // The user answers there. The text goes to the session, which is open, or says why it cannot.
+    const asked = page.locator('.review-page'), bar = name => asked.getByRole('button',{name,exact:true}), box = asked.getByRole('textbox',{name:'Answer',exact:true}), hint = text => asked.locator('.review-reply [role=status]',{hasText:text});
+    await openIn(judged.id); await openIn(undefined); await bar('Resume session').waitFor(); assert.ok(await bar('Answer').evaluate(button=>button.matches('.primary'))); await bar('Complete').waitFor(); await bar('Launch options').waitFor(); await shot('answer-closed');
+    await bar('Answer').click(); await box.fill('Take blue'); await hint('Resumes its Pi session in Kitty and sends this').waitFor(); await bar('Cancel').click(); assert.ok(await bar('Answer').evaluate(button=>button===document.activeElement));
+    await openIn(other.id); await bar('Answer').click(); await hint('works on another task now').waitFor(); assert.equal(await box.inputValue(),'Take blue','The draft is kept'); assert.ok(await bar('Send answer').isDisabled());
+    await openIn(judged.id); await hint('Sends this to its Pi session · Ctrl+Enter sends').waitFor();
+    // Another agent's edit that the page does not know yet.
+    await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('request-changes'); ipcMain.removeHandler('request-changes'); ipcMain.handle('request-changes',(event,request)=>{ ipcMain.removeHandler('request-changes'); ipcMain.handle('request-changes',real); return real(event,{...request,revision:'2026-01-01T00:00:00+00:00'}); }); });
+    await box.press('Control+Enter'); await asked.getByText('Not sent: This task changed elsewhere. Refresh before trying again. Your text is kept.',{exact:true}).waitFor(); await shot('answer-failed');
+    await box.press('Control+Enter'); await asked.waitFor({state:'detached'});
+    assert.deepEqual(LocalStore.requestedChanges(database,file,judged.id),{task:judged.id,text:'Take blue',answer:true});
+    await selectTaskAction(page,judged.id,'Open task'); await line.filter({hasText:'Your answer waits until its Pi session takes it'}).waitFor(); assert.equal(await bar('Answer').count(),0,'Not twice'); await shot('answer-sent');
+    // Closed before it took the answer, it is resumed with an empty editor: text there would hold the answer up.
+    await openIn(undefined); await writeFile(kittyLog,''); await bar('Resume session').click(); await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The session is resumed');
+    assert.doesNotMatch((await readFile(kittyLog,'utf8')),/draft/); await page.waitForTimeout(300); if (!await asked.count()) await selectTaskAction(page,judged.id,'Open task');
+    await until(async()=>LocalStore.takeChanges(database,judged.id,file),'The session takes it');
+    // The runs below ended before the answer.
+    { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.exec('DELETE FROM task_input'); db.close(); }
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await icon.waitFor();
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await planned.waitFor(); await mark('work','its agent works on it').waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
@@ -236,6 +267,8 @@ try {
     await until(async()=>note('agent','get',String(judged.id)).state==='done','Accepted again'); await page.waitForTimeout(500); assert.equal(await created.count(),1); await shot('judge-follow-up-created');
     assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click(); await page.getByRole('tab',{name:'Multi-select',exact:true}).click();
+    await page.getByRole('checkbox',{name:'Show Complete in selection toolbar',exact:true}).check(); await settingsSaved(page,'Actions'); await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
     // The ring of such a task accepts it too, and closes its Pi only if that is chosen.
     for (const closesPi of [true,false]) {
       if (!closesPi) {
@@ -252,6 +285,10 @@ try {
       if (closesPi) { const store = new Store(database); store.suggest(BigInt(id),run,[{title:'From the ring',text:'It was ticked.',important:true}]); store.close(); }
       await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
       await row.locator('.task-status[data-status=review]').waitFor();
+      // Completing it with others says what else that does, which cannot be undone.
+      await row.locator('.task-title').click({modifiers:['Control']}); await page.getByRole('button',{name:/^Complete selected/}).click(); const several = page.getByRole('dialog',{name:'Complete 1 selected task?',exact:true}); await several.waitFor();
+      assert.equal(await several.locator('p').evaluateAll(lines=>lines.filter(line=>!line.hidden).map(line=>line.textContent).join(' ')),`They move to the archive, where you can duplicate them.${closesPi ? ' This also creates 1 follow-up task and closes 1 Pi session.' : ''}`); await shot(`complete-several-${closesPi}`);
+      await several.getByRole('button',{name:'Cancel',exact:true}).click(); await page.keyboard.press('Escape'); await page.locator('.bulk-bar').waitFor({state:'hidden'});
       const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done${closesPi ? ' + 1 task' : ''}; right-click reset`,exact:true}); await ring.click();
       await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it'); assert.equal(call('snapshot',{view:'active'}).notes.filter(({text})=>text===`From the ring\n\nIt was ticked.\n\nFollow-up of #${id}: Accept me`).length,closesPi ? 1 : 0);
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
@@ -307,7 +344,7 @@ try {
   assert.equal(await page.getByRole('dialog',{name:'Resume in Kitty',exact:true}).count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
-  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
+  { const { draft, send } = JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',true]); }
   // So does the status on the task's page.
   assert.equal(await lostRow.locator('.task-reason').textContent(),'Its Pi session is closed'); await writeFile(kittyLog,''); await lostRow.locator('.task-title').click({position:{x:5,y:5}});
   const pageStatus = page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}); await pageStatus.waitFor(); await shot('lost-session-page');
@@ -363,7 +400,7 @@ try {
     if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
     // The user gives it to the task's own agent instead.
     await writeFile(kittyLog,'');
-    await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+    await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await page.locator('.review-page .verdict-line.alerted',{hasText:'Build failed. The alert session needs your answer: Keep which side?'}).waitFor(); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('[data-status=wait]')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
     openTask(2147483647);
@@ -432,8 +469,8 @@ try {
     await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
       .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
-    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
-      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
+    assert.deepEqual(launches.map(({task_id,resume,draft,send})=>({task_id,resume,draft,send})).sort((a,b)=>a.task_id-b.task_id),
+      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue',send:true})),'A session shared by two tasks opens once');
     await page.locator('.resume-all').waitFor({state:'detached'});
     // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
     await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);

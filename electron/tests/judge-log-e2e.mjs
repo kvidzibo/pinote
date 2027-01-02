@@ -37,10 +37,10 @@ if (/"task": ?"READ ONLY/.test(input)) {
   const tasks = [['Keep a webhook whose retry fails during a restart',true],['Stop retrying after a 410 response',true],['Show the next retry time',false]].map(([title,important]) => ({ title, text:'The review says why.', important }));
   say({ type:'message_end', message:{ role:'assistant', stopReason:'stop', usage:{ cost:{ total:0.01 } }, content:[{ type:'text', text:JSON.stringify({ reason:'Nothing is left but to read the review.', verdict:'finished', to_read:true, follow_ups:tasks }) }] } }); process.exit(0);
 }
-if (input.includes('Rotate')) process.exit(1);
+if (JSON.parse(input).task.startsWith('Rotate')) process.exit(1);
 say({ type:'message_start', message:{ role:'assistant' } });
 gate('think'); part('thinking_start'); part('thinking_delta','The task asks for a progress bar. '); gate('think-more'); part('thinking_delta','The agent says that it is there.');
-gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","to_read":false,"follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
+gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","to_read":false,"worth_knowing":["Uploads over 2 GB show no progress."],"follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
 const message = { role:'assistant', stopReason:'stop', usage:{ input:2300, output:142, cacheRead:10, cacheWrite:0, cost:{ total:0.015 } }, content:[{ type:'thinking', thinking:'The task asks for a progress bar. The agent says that it is there.' }, { type:'text', text }] };
 save(message); say({ type:'message_end', message });
 `,{mode:0o700});
@@ -60,8 +60,8 @@ const stop = (run, task, finished) => { LocalStore.recordRun(database,{id:run,ta
 const change = (sql, ...values) => { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare(sql).run(...values); db.close(); };
 const about = task => { const db = new DatabaseSync(database), row = db.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=?`).get(task); db.close(); return judgedContent({...row,agent_notes:JSON.parse(row.agent_notes)}); };
 /** A verdict from before, `at` a time; as a logged try unless `steps` is missing. */
-const judged = (run, task, at, verdict, reason, commits = {}, steps, answers) => {
-  stop(run,task,at-5000); assert.ok(LocalStore.recordVerdict(database,task,run,{verdict,reason,model:'example/large',thinking:'low',usd:0.015,commits,answers},'')); change('UPDATE task_verdicts SET at=? WHERE run=?',at,run); change('UPDATE verdict_acts SET content=? WHERE run=?',about(task),run);
+const judged = (run, task, at, verdict, reason, commits = {}, steps, answers, worthKnowing) => {
+  stop(run,task,at-5000); assert.ok(LocalStore.recordVerdict(database,task,run,{verdict,reason,model:'example/large',thinking:'low',usd:0.015,commits,answers,worthKnowing},'')); change('UPDATE task_verdicts SET at=? WHERE run=?',at,run); change('UPDATE verdict_acts SET content=? WHERE run=?',about(task),run);
   if (steps) LocalStore.saveTry(database,{run,task,stopped:at-5000,started:at-4000,ended:at+10,model:'example/large',thinking:'low',usd:0.015,session:null,verdict,reason,failure:null,
     steps:[{at:at-4000,step:'checked',prs:Object.keys(commits).map(url=>({url,state:'open',checks:'passed'})),worktrees:[{path:'/tmp/wt-app-415',merged:false}]},{at:at-3000,step:'sent'},{at,step:'answered',verdict,why:reason},...steps]});
 };
@@ -74,7 +74,8 @@ change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-20*minute+1000,n
 const docs = {question:'Update the docs in the same PR?',answer:'Yes, as docs/uploads.md still says that nothing is retried.'};
 judged('asked',retry,now-12*minute,'send_back','The agent asks about the docs and recommends to update them.',{[url]:head},[{at:now-12*minute+1000,step:'sent_back',count:2,of:3,why:'open',asks:true,answers:[docs]}],[docs]);
 change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-12*minute+1000,now-12*minute+3000,'asked');
-judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[]);
+const known = ['After the merge, restart the upload server.','It also ends uploads over 2 GB, see https://example.com/limits.'];
+judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[],undefined,known);
 
 let app, page, passed = false; const errors = [];
 try {
@@ -95,11 +96,18 @@ try {
   const back = row('Retry failed').nth(2); await open(back);
   assert.deepEqual(await back.locator('.judge-step').allTextContents(),['Agent stopped','Pinote checked its work','Sent to the judge · large · low thinking','Judge answered: Agent can go on','Pinote sent the agent back · 1 of 3','Agent went on · in its open Pi session']);
   await back.getByRole('button',{name:'Message to the agent',exact:true}).click(); assert.match(await back.getByRole('region',{name:'Message to the agent',exact:true}).textContent(),/The test that the task asks for is missing\./);
-  await asked.getByRole('button',{name:/^Show the judgement at/}).click(); await row('Retry failed').first().getByText('Judge answered: Finished').waitFor(); await shot('judge-log-history');
+  await asked.getByRole('button',{name:/^Show the judgement at/}).click(); await row('Retry failed').first().getByText('Judge answered: Finished').waitFor(); assert.match(await row('Retry failed').first().locator('.judge-steps, ol').first().textContent(),/Worth knowing.*restart the upload server/); await shot('judge-log-history');
   const before = row('Compare queue'); await open(before); await before.getByText('Judged before sessions were saved').waitFor();
   const search = log.getByRole('searchbox',{name:'Find in judge log',exact:true});
   await search.fill('choose a lib'); assert.deepEqual(await groups(),['Yesterday · 1']); await search.fill('');
   await log.getByLabel('Verdict',{exact:true}).selectOption('finished'); assert.deepEqual(await groups(),['Today · 1']); await log.getByLabel('Verdict',{exact:true}).selectOption('');
+  // One whose details cannot be read says so, until it is tried again. Those opened after it are read.
+  await page.keyboard.press('Escape'); await log.waitFor({state:'detached'});
+  await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); let broken; globalThis.repair = () => { ipcMain.removeHandler('backend'); ipcMain.handle('backend',real); }; ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',(event,op,params)=>op==='judge_try' && params.try===(broken ??= params.try) ? {protocol:1,ok:false,error:{code:'invalid',message:'Injected failure'}} : real(event,op,params)); });
+  await does.click(); const unread = row('Retry failed').first(); await unread.getByRole('button',{name:'Show details',exact:true}).click(); await unread.getByText('The details could not be read.').waitFor();
+  await open(row('Retry failed').nth(1)); assert.equal(await unread.getByText('Agent stopped').count(),0); await shot('judge-log-unread');
+  await app.evaluate(()=>globalThis.repair()); await unread.getByRole('button',{name:'Try again',exact:true}).click(); await unread.getByText('Judge answered: Finished').waitFor(); assert.equal(await unread.getByRole('button',{name:'Try again',exact:true}).count(),0);
   // One that goes on now opens by itself, first without a thought, then as the model writes.
   await writeFile(join(root,live+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The bar is in the list.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(now-1000+i).toISOString(),message})).join('\n')+'\n');
   stop('live',live,Date.now()); const going = row('Show upload'); await going.getByText('Waiting for the answer').waitFor();
@@ -108,11 +116,12 @@ try {
   await going.getByRole('button',{name:'Messages · 2',exact:true}).click();
   assert.deepEqual(await going.locator('.judge-message').allTextContents(),['Yougo','AgentThe bar is in the list.']); await going.getByText(/^As the judge got them: without tool calls/).waitFor();
   await allow('think-more'); await until(async()=>/says that it is there\.$/.test(await going.locator('.judge-thought').textContent()),'More of it, with the messages still open'); await shot('judge-log-live');
-  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await until(async()=>(await groups())[0]==='Today · 4','It moved to today');
+  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await going.getByText('The bar is there and nothing is left.',{exact:true}).first().waitFor();
+  const raw = going.getByRole('button',{name:'Raw answer',exact:true}), json = going.getByText('"verdict":"finished"'); assert.equal(await json.count(),0); await raw.click(); await json.waitFor(); await raw.click(); await json.waitFor({state:'hidden'}); await until(async()=>(await groups())[0]==='Today · 4','It moved to today');
   assert.match(await going.locator('footer').textContent(),/^Pi session 0199f3c2-7d1e-7a40 · 2,310 tokens in, 142 out · \$0\.015$/); assert.equal(await going.locator('.judge-message').count(),2,'What was open stays open');
   await going.getByText('Pinote marked the task Done').waitFor(); await shot('judge-log-done');
   // It completed the task, so what it ticked is a task now.
-  assert.deepEqual((await going.locator('.judge-step').allTextContents()).slice(-4),['Judge answered: Finished','Judge suggested follow-ups · 1 of 2 ticked','Pinote created a follow-up · as its task was done','Pinote marked the task Done']);
+  assert.deepEqual((await going.locator('.judge-step').allTextContents()).slice(-5),['Judge answered: Finished','Worth knowing','Judge suggested follow-ups · 1 of 2 ticked','Pinote created a follow-up · as its task was done','Pinote marked the task Done']);
   await going.getByText('☐ Add a sound').waitFor(); await page.keyboard.press('Escape'); await page.locator('.task-row',{hasText:'Show the speed'}).waitFor(); assert.equal(await page.locator('.task-row',{hasText:'Add a sound'}).count(),0);
   await page.getByRole('button',{name:'Judge log',exact:true}).click(); await going.getByRole('button',{name:'Show details',exact:true}).click(); await going.locator('footer').waitFor();
   await going.getByRole('button',{name:'Copy session path',exact:true}).click(); const path = await app.evaluate(({clipboard})=>clipboard.readText());
@@ -124,7 +133,8 @@ try {
   // Others wait, or failed and are tried again: that try stands above until the next one.
   for (const id of [dark,keys]) await writeFile(join(root,id+'.jsonl'),JSON.stringify({type:'message',timestamp:new Date().toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
   stop('dark',dark,Date.now()+500); stop('keys',keys,Date.now()+500); await row('Rotate the API').locator('.judge-when').filter({hasText:/^Try 2 of 3 in \d+ s$/}).waitFor();
-  assert.deepEqual(await groups(),['Now · 2','Today · 4','Yesterday · 1']); await says(does,/^Try 2 of 3 in \d+ s Rotate the API keys \+1 waiting$/); await says(last,/^Last Not judged Rotate the API keys \d+ s ago$/); await status(keys,'Judge · waiting'); assert.match(await does.getAttribute('title'),/Add dark mode: Waits for the checks of .*pull\/420/);
+  // Until the log is read again, the failed try can also stand with the others.
+  await until(async()=>(await groups()).join()==='Now · 2,Today · 4,Yesterday · 1','Two wait above the others'); await says(does,/^Try 2 of 3 in \d+ s Rotate the API keys \+1 waiting$/); await says(last,/^Last Not judged Rotate the API keys \d+ s ago$/); await status(keys,'Judge · waiting'); assert.match(await does.getAttribute('title'),/Add dark mode: Waits for the checks of .*pull\/420/);
   await log.getByLabel('Verdict',{exact:true}).selectOption('none'); await row('Rotate the API').waitFor(); /* The failed try has no verdict. */ await log.getByLabel('Verdict',{exact:true}).selectOption(''); assert.match(await row('Add dark mode').locator('.judge-reason').textContent(),/^Waits for the checks of #420 \(/);
   await row('Rotate the API').getByText('The judge model did not answer: the request failed.').waitFor(); await row('Rotate the API').getByRole('button',{name:'Instructions',exact:true}).waitFor(); await log.locator('.aux-list').evaluate(list=>{ list.scrollTop = 0; }); await shot('judge-log-waiting');
   // The task and the Archive lead to their judgement.
@@ -132,10 +142,10 @@ try {
   // What was accepted for the user is there when they review the task, and once it is done.
   assert.ok(LocalStore.finish(database,retry,'second',about(retry),[{url,checks:'passed'}],()=>true,true)); const accepted = page.getByRole('region',{name:'Accepted for you',exact:true}), review = page.locator('.review-page');
   await page.locator(`.task-row[data-id="${retry}"] .task-status[data-status=review]`).click(); await accepted.waitFor(); assert.equal(await review.locator('.judge-card').count(),2);
-  assert.match(await accepted.textContent(),/^Accepted for you.*Update the docs in the same PR\?Yes, as docs\/uploads\.md still says that nothing is retried\.$/); await accepted.scrollIntoViewIfNeeded(); await shot('judge-accepted');
+  assert.match(await accepted.textContent(),/^Accepted for you.*Update the docs in the same PR\?Yes, as docs\/uploads\.md still says that nothing is retried\.$/); assert.match(await review.locator('.judge-card').first().textContent(),/has the retry and its test\..*Worth knowingAfter the merge, restart the upload server\.It also/); await accepted.scrollIntoViewIfNeeded(); await shot('judge-accepted');
   await page.keyboard.press('Escape'); await review.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^Archive/}).click(); const archived = page.getByRole('dialog',{name:'Archive',exact:true}); await archived.locator(`[data-task="${live}"]`).getByRole('button',{name:'Show details',exact:true}).click();
-  await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.locator('.judge-facts').getByText('Uploads over 2 GB show no progress.').waitFor(); await shot('judge-known-archive'); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await page.locator(`.task-row[data-id="${compare}"] .task-title`).click(); await page.locator('.review-page').getByRole('button',{name:'Show in Judge log',exact:true}).click();
   await before.getByText('Judged before sessions were saved').waitFor();
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(400,700)); await page.waitForFunction(()=>innerWidth===400); await says(last,/^Last Not judged$/); await shot('judge-log-narrow');
@@ -149,7 +159,7 @@ try {
   LocalStore.saveTry(database,{run:'second',task:retry,stopped:now-6*minute-5000,started:at,ended:at+1,model:null,thinking:null,usd:null,session:null,verdict:null,reason:null,failure:'No answer.',steps:[{at,step:'failed',why:'No answer.'},{at,step:'gave_up',count:3}]}); LocalStore.outdateVerdict(database,'second');
   await says(last,/^Last Gave up after 3 tries$/); await last.click(); await row('Retry failed').first().getByText('Pinote gave up').waitFor();
   // Off, only that is saved.
-  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:'Show judge status',exact:true});
+  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:/^Show judge status/});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,860)); await page.waitForFunction(()=>innerWidth===880);
   await log.getByRole('button',{name:'Choose the judge model…',exact:true}).click(); await toggle.waitFor(); await until(()=>toggle.isEnabled(),'The settings load'); await shot('judge-strip-setting');
   await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor({state:'hidden'}); await until(async()=>(await saved()).judgeStatusHidden===true,'Off is saved');
@@ -159,7 +169,7 @@ try {
   const audit = started('READ ONLY: review how webhooks are retried\n\n- what can get lost?','docs'), own = page.locator(`.task-row[data-id="${audit}"]`), gavel = own.locator('button[data-row-element="judge"]'), mark = text => until(async()=>await gavel.count()===1 && await gavel.getAttribute('title')===text,`The gavel says ${text}`);
   const never = 'Will not be judged: it is READ ONLY\nClick to judge it once its agent stops, for its verdict and follow-ups only';
   await mark(never); const idle = started('Judged as always','docs'), plain = page.locator(`.task-row[data-id="${idle}"] .verdict.planned`); await plain.waitFor();
-  assert.equal((await gavel.boundingBox()).width,await plain.evaluate(node=>node.getBoundingClientRect().width+parseFloat(getComputedStyle(node).marginLeft)+parseFloat(getComputedStyle(node).marginRight)),'As wide as the gavel'); await shot('judge-mark-before');
+  await until(async()=>(await gavel.boundingBox())?.width===await plain.evaluate(node=>node.getBoundingClientRect().width+parseFloat(getComputedStyle(node).marginLeft)+parseFloat(getComputedStyle(node).marginRight)),'As wide as the gavel'); await shot('judge-mark-before');
   await gavel.click(); await mark('Will be judged once its agent stops, as you asked\nClick to cancel'); assert.ok(await gavel.evaluate(node=>node===document.activeElement),'The focus stays'); await gavel.click(); await mark(never);
   await writeFile(join(root,audit+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The review. I suggest three tasks.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(Date.now()-1000+i).toISOString(),message})).join('\n')+'\n'); stop('audit',audit,Date.now());
   await mark('Not judged: it is READ ONLY\nClick to judge it now, for its verdict and follow-ups only'); await shot('judge-mark'); await own.locator('.task-title').click();

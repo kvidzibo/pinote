@@ -1,7 +1,7 @@
 // What the judge log shows: every try to judge a task, and on request what one of them read, thought and answered.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { judgeSessions, LocalStore, type JudgeStep, type JudgeTry, type LoggedTry } from '../../pi/extension/local-store.ts';
+import { judgeSessions, LocalStore, type Accepted, type JudgeStep, type JudgeTry, type LoggedTry } from '../../pi/extension/local-store.ts';
 import type { Store } from './store.ts';
 
 /** `outcome`: what became of the verdict. `merges`: its `prs` are still to be merged, by Pinote if it may, and `waits` only by the user. `steps`: how many there are, to tell a changed try. */
@@ -11,6 +11,7 @@ export type JudgeEntry = Pick<JudgeTry, 'run' | 'task' | 'stopped' | 'started' |
 export type JudgeMessage = { from: string; text: string; interrupted?: true };
 /** What the judge got, as in its session. */
 export type JudgeInput = { task: string; specs: { name: string; text?: string }[]; fields: Record<string, string | string[]>; conversation: JudgeMessage[];
+  /** What Pinote accepted for the user before. Missing when there was nothing. */ accepted?: Accepted[];
   prs: { url: string; state: string; checks?: string; draft?: true; title?: string; description?: string; diff?: string }[]; worktrees: { path: string; merged: boolean }[];
   /** What it must not suggest again, and what it suggested before. Missing when there was nothing of it. */ tasks?: { open: string[]; saved: string[]; previous: { title: string; text: string; ticked?: true; chosen_by: string; created?: true }[] } };
 /** One try in full. `path` is its session, null when that is gone, and missing when it never had one. */
@@ -41,10 +42,13 @@ function readInput(text: string): JudgeInput | undefined {
   let value: any;
   try { value = JSON.parse(text); } catch { return; }
   if (!record(value) || typeof value.task !== 'string') return;
-  const { task, specs, fields, work, conversation, open_tasks: open, saved_follow_ups: saved, previous_follow_ups: previous } = value, names = (value: unknown) => list(value).map(String);
+  const { task, specs, fields, work, conversation, open_tasks: open, saved_follow_ups: saved, previous_follow_ups: previous, accepted_answers: accepted } = value;
+  // Before 0.142.0, only titles.
+  const names = (value: unknown) => list(value).map(item => record(item) ? `${item.title}${item.tag ? ` · ${item.tag}` : ''}` : String(item));
   return { task, specs: list(specs).map(spec => ({ name: '', ...texts(spec, ['name', 'text']) })), conversation: list(conversation).map(item => ({ from: '', text: '', ...texts(item, ['from', 'text']), ...(item?.interrupted === true && { interrupted: true as const }) })),
     fields: record(fields) ? Object.fromEntries(Object.entries(fields).map(([name, saved]) => [name, Array.isArray(saved) ? saved.map(String) : String(saved)])) : {},
     prs: list(work?.pull_requests).map(pr => ({ url: '', state: '', ...texts(pr, ['url', 'state', 'checks', 'title', 'description', 'diff']), ...(pr?.draft === true && { draft: true as const }) })), worktrees: list(work?.worktrees).map(({ path, merged }) => ({ path: String(path), merged: merged === true })),
+    ...(accepted && { accepted: list(accepted).map(item => ({ question: '', answer: '', ...texts(item, ['question', 'answer']) })) }),
     ...((open || saved || previous) && { tasks: { open: names(open), saved: names(saved), previous: list(previous).map(item => ({ title: '', text: '', chosen_by: '', ...texts(item, ['title', 'text', 'chosen_by']), ...(item?.ticked === true && { ticked: true as const }), ...(item?.created === true && { created: true as const }) })) } }) };
 }
 function readSession(path: string): Partial<JudgeDetails> {
@@ -64,17 +68,21 @@ function readSession(path: string): Partial<JudgeDetails> {
   }
   return { ...found, ...((tokens.input || tokens.output) && { tokens }) };
 }
-/** Undefined when there is no such try. Without `tasks`, for an older Electron, nothing about other tasks, which it would refuse. */
-export function judgeDetails(database: string, id: number, tasks = false): JudgeDetails | undefined {
+/** Undefined when there is no such try. Without `tasks` or `accepted`, for an older Electron, nothing about these, which it would refuse. */
+export function judgeDetails(database: string, id: number, tasks = false, accepted = false): JudgeDetails | undefined {
   const found = LocalStore.tries(database, id)[0];
   if (!found) return;
-  const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason } = found;
+  const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason, worthKnowing } = found;
   // The session that took the reason notes only that. A verdict from before tries were saved has nothing but itself.
   const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].map(step => tasks ? step : { ...step, tasks: undefined }).sort((a, b) => a.at - b.at);
+  // Right after the answer, which is missing if a crash came between the verdict and its try.
+  const answered = all.findLastIndex(({ step }) => step === 'answered');
+  if (worthKnowing) all.splice(answered < 0 ? all.length : answered + 1, 0, { at: all[answered]?.at ?? ended ?? stopped, step: 'noted', why: worthKnowing.join('\n') });
   const result: JudgeDetails = { id, steps: all, model, thinking, usd };
   if (session === null) return result;
   const directory = judgeSessions(database), name = existsSync(directory) ? readdirSync(directory).find(name => name.endsWith(`_${session}.jsonl`)) : undefined, path = name === undefined ? null : join(directory, name);
   const read = path === null ? {} : readSession(path);
   if (!tasks) delete read.input?.tasks;
+  if (!accepted) delete read.input?.accepted;
   return { ...result, session, path, ...read };
 }

@@ -6,19 +6,20 @@ import { join } from 'node:path';
 import { judgeSessions, LocalStore } from '../../pi/extension/local-store.ts';
 import { judgeDetails } from '../src/judge-log.ts';
 import { draftedTasks, parseVerdict } from '../src/judge.ts';
+import { withoutDeleted } from '../src/pull-request.ts';
 
 test('the judge log reads from a session what the judge got, and its last answer', t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-log-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
   LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null });
   const id = LocalStore.saveTry(database, { run: 'run', task: 1, stopped: 2, started: 3, ended: 4, model: 'x/large', thinking: 'low', usd: null, session: 'abc', verdict: null, reason: null, failure: 'Unusable.', steps: [] });
   assert.equal(judgeDetails(database, id)!.path, null, 'Its file is gone'); mkdirSync(judgeSessions(database));
-  const input = { task: 'Fix', fields: { PRs: ['#1'] }, open_tasks: ['Other'], previous_follow_ups: [{ title: 'Later', text: 'Why', ticked: true, chosen_by: 'person' }], work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'none', draft: true, title: 'Fix', diff: '+x' }], worktrees: [] }, conversation: [{ from: 'agent', text: 'So far', interrupted: true }] };
+  const input = { task: 'Fix', fields: { PRs: ['#1'] }, open_tasks: [{ title: 'Other', tag: 'app' }, { title: 'Untagged', tag: null }], accepted_answers: [{ question: 'Docs too?', answer: 'Yes.' }], previous_follow_ups: [{ title: 'Later', text: 'Why', ticked: true, chosen_by: 'person' }], work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'none', draft: true, title: 'Fix', diff: '+x' }], worktrees: [] }, conversation: [{ from: 'agent', text: 'So far', interrupted: true }] };
   const answer = (text: string, usage: object) => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm ' + text }, { type: 'text', text }], usage });
   const messages = [{ role: 'system', content: '', sections: { preamble: 'Judge', cwd: '/' } }, { role: 'user', content: [{ type: 'text', text: JSON.stringify(input) }] }, answer('', { input: 5, output: 1 }), answer('Sure.', { input: 5, cacheRead: 2, output: 3 })];
   writeFileSync(join(judgeSessions(database), 'then_abc.jsonl'), messages.map(message => JSON.stringify({ type: 'message', message })).join('\n') + '\n{"type"');
-  const { prompt, input: got, thought, answer: said, tokens } = judgeDetails(database, id, true)!; assert.ok(!('tasks' in judgeDetails(database, id)!.input!), 'An older Electron refuses what it does not know');
+  const { prompt, input: got, thought, answer: said, tokens } = judgeDetails(database, id, true, true)!; for (const key of ['tasks', 'accepted']) assert.ok(!(key in judgeDetails(database, id)!.input!), 'An older Electron refuses what it does not know');
   assert.deepEqual([prompt, thought, said, tokens], ['Judge\n\n/', 'Hm Sure.', 'Sure.', { input: 12, output: 4 }]);
-  assert.deepEqual(got, { task: 'Fix', tasks: { open: ['Other'], saved: [], previous: [{ title: 'Later', text: 'Why', ticked: true, chosen_by: 'person' }] }, specs: [], fields: input.fields, prs: input.work.pull_requests, worktrees: [], conversation: input.conversation });
+  assert.deepEqual(got, { task: 'Fix', accepted: input.accepted_answers, tasks: { open: ['Other · app', 'Untagged'], saved: [], previous: [{ title: 'Later', text: 'Why', ticked: true, chosen_by: 'person' }] }, specs: [], fields: input.fields, prs: input.work.pull_requests, worktrees: [], conversation: input.conversation });
 });
 
 test('a verdict belongs to its try before that is saved as ended', t => {
@@ -26,7 +27,8 @@ test('a verdict belongs to its try before that is saved as ended', t => {
   LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null }); LocalStore.recordStop(database, 1, 'run', 2);
   const attempt = { run: 'run', task: 1, stopped: 2, started: 3, ended: null, model: 'x/large', thinking: 'low', usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] };
   const cutOff = LocalStore.saveTry(database, attempt), id = LocalStore.saveTry(database, { ...attempt, started: 5 });
-  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: 0.5, commits: {} }, ''));
+  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: 0.5, commits: {}, worthKnowing: ['Restart it.', 'It is slow.'] }, ''));
+  assert.deepEqual(judgeDetails(database, id)!.steps.map(({ step, why }) => [step, why]), [['noted', 'Restart it.\nIt is slow.']]);
   const tries = () => LocalStore.tries(database).map(({ id, verdict, usd, ended }) => [id, verdict, usd, ended !== null]), expected = [[id, 'finished', 0.5, true], [cutOff, null, null, false]];
   assert.deepEqual(tries(), expected);
   LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, usd: 0.5, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
@@ -55,6 +57,19 @@ test('only a complete verdict is accepted', () => {
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);
   // Advice has up to ten of them with any verdict.
   assert.equal(parseVerdict(JSON.stringify({ verdict: 'needs_user', reason: 'x', follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }), [], false, true).followUps.length, 10);
+});
+
+test('what the agent disclosed comes with Finished only, as a few short lines', () => {
+  const read = (worth_knowing: unknown, verdict = 'finished') => parseVerdict(JSON.stringify({ verdict, reason: 'x', to_read: false, worth_knowing })).worthKnowing;
+  assert.deepEqual(read([' Deletes\nold \u202efiles\u202c ', '', 7, null, 'x'.repeat(201), 'b', 'c', 'd']), ['Deletes old files', 'x'.repeat(199) + '…', 'b', 'c']);
+  for (const none of [read([]), read(undefined), read('x'), read(['a'], 'send_back'), read(['a'], 'needs_user')]) assert.equal(none, undefined);
+});
+
+test('a file that was deleted whole is only its path and number of lines', () => {
+  const gone = (body: string) => `diff --git a/x.md b/x.md\ndeleted file mode 100644\nindex 1..0\n${body}`, kept = 'diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\rdiff --git a/z b/z\rdeleted file mode 100644\n+b\n';
+  assert.equal(withoutDeleted(kept + gone('--- a/x.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-diff --git a/z b/z\n--- \n\\ No newline at end of file\n') + kept), `${kept}diff --git a/x.md b/x.md\ndeleted file mode 100644\n(2 lines deleted)\n${kept}`);
+  assert.equal(withoutDeleted(gone('')), 'diff --git a/x.md b/x.md\ndeleted file mode 100644\n(0 lines deleted)\n');
+  for (const other of [gone('Binary files a/x.md and /dev/null differ\n'), gone('@@ -1 +1 @@\n-a\n+b\n'), 'diff --git a/x b/x\ndeleted file mode 100644\n', '']) assert.equal(withoutDeleted(other), other);
 });
 
 test('a draft gets the local files listed with it, below it or in its introduction', () => {
