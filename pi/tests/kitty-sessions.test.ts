@@ -47,6 +47,11 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
   assert.equal(resumed.selection().selectedId, other.id);
   assert.equal((await resume(resumed.entries, request({ updated_at: 'stale' }))).selection().selectedId, other.id);
   assert.equal((await resume(resumed.entries, request())).selection().selectedId, task.id);
+  // With the setting on, Pi sends the draft itself, unless a turn came first.
+  const continued = await resume(cleared, request({ draft: 'continue', send: true }));
+  assert.deepEqual([continued.userMessages, continued.editor.text], [[['continue', { deliverAs: 'followUp' }]], '']);
+  const busy = await open(request({ draft: 'continue', send: true }), structuredClone(cleared), 'startup', '', 'tui', session, 'finished');
+  assert.deepEqual([busy.userMessages, busy.editor.text], [[], 'continue']);
 });
 
 test('agent runs on an ordinary task record their time and cost, without waiting time or another task', async t => {

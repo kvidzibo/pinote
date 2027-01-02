@@ -1272,7 +1272,7 @@ side effects and steps only you can do, such as restarting a server after the me
 or none. They never change the verdict.
 
 **Worth knowing** stands below the judge's reason on the task's page, in the [Archive](#archive) and in the
-[judge log](#judge-log). Needs Pinote 0.141.0+ with an external backend.
+[judge log](#judge-log). Needs Pinote 0.142.0+ with an external backend.
 
 #### Answering the agent
 
@@ -1517,7 +1517,7 @@ Requires pi-note 0.153.0+ in the task's session and, with an external backend, P
 recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
-after completing it or switching tasks). This needs pi-note 0.116.2+. Resume never sends a prompt and applies no launch pickers. A
+after completing it or switching tasks). This needs pi-note 0.116.2+. Resume applies no launch pickers and sends no prompt, unless you turn on **Continue resumed sessions** as below. A
 watcher alert starts a turn only when you choose the task's own agent for it.
 
 With backend 0.120.0+, Pi opens in the task's existing Kitty tab if one has nothing running, such as a
@@ -1536,7 +1536,8 @@ was closed, crashed or moved to another task, its [status](#who-is-next) is **Yo
 something else comes first. Click it to resume the task's most
 recently used session, without the picker, with `continue` drafted in an empty
 editor: press Enter to send it. Resuming that session from **Resume in Kitty…**
-drafts it too. This needs pi-note 0.131.0+. If a running Pi still has that session
+drafts it too. This needs pi-note 0.131.0+. Turn on **Settings → Pi → Sessions →
+Continue resumed sessions** to have Pi send it by itself. If a running Pi still has that session
 open, on another task or none, the tooltip says so and asks before opening a second
 copy; select the task in that Pi instead. Without a task, this needs pi-note
 0.133.1+. That ends once a session has
@@ -1549,7 +1550,7 @@ first reply can't be reopened, so it isn't offered.
 
 When the tasks shown have two or more closed sessions between them, an amber plug
 appears in the toolbar. It resumes them one after another, each in its own tab, with `continue`
-drafted but not sent. It skips sessions a running Pi still has open and, for a minute,
+drafted, or sent with **Continue resumed sessions** on. It skips sessions a running Pi still has open and, for a minute,
 ones just resumed. A session that several tasks share opens once, for the task changed
 last. If one fails, the others still open and a notice lists the failures. If it is
 unclear whether Kitty opened a tab, saving pauses as usual and the rest are listed as
@@ -1727,6 +1728,7 @@ the task unless another Pi pane in the tab already holds it.
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Accept closes Pi | Off by default. Accepting a task in Electron, with **Accept & mark Done** or Multi-select's **Complete**, also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
+| Continue resumed sessions | Off by default: resuming a closed session leaves `continue` in Pi's editor. On: Pi sends it about a second after it opens, also for every session the toolbar's plug resumes. It stays a draft if a turn has started, the editor changed or another task was selected meanwhile; `~/.local/state/pinote/pi.log` says why. Nothing is sent where nothing would be drafted, such as with a waiting watcher alert or for an older session picked in **Resume in Kitty…**. Requires pi-note 0.171.0+ and, with an external backend, Pinote 0.141.0+; otherwise it is only drafted. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |

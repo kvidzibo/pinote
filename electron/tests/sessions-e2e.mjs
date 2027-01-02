@@ -154,6 +154,7 @@ try {
     await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.press('Space'); await act('Link follow-ups').press('Space');
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
     assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>{ const state = await saved(); return state.acceptClosesPi===true && state.judgeLinksFollowUps===true; },'Accept closes Pi and Link follow-ups are saved'); await shot('accept-closes-pi');
+    const continues = kittyPane.getByRole('checkbox',{name:'Continue resumed sessions',exact:true}); assert.equal(await continues.isChecked(),false); await continues.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).resumeContinues===true,'Continue resumed sessions is saved'); await shot('resume-continues');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -332,7 +333,7 @@ try {
   assert.equal(await page.getByRole('dialog',{name:'Resume in Kitty',exact:true}).count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
-  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
+  { const { draft, send } = JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',true]); }
   // So does the status on the task's page.
   assert.equal(await lostRow.locator('.task-reason').textContent(),'Its Pi session is closed'); await writeFile(kittyLog,''); await lostRow.locator('.task-title').click({position:{x:5,y:5}});
   const pageStatus = page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}); await pageStatus.waitFor(); await shot('lost-session-page');
@@ -457,8 +458,8 @@ try {
     await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
       .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
-    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
-      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
+    assert.deepEqual(launches.map(({task_id,resume,draft,send})=>({task_id,resume,draft,send})).sort((a,b)=>a.task_id-b.task_id),
+      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue',send:true})),'A session shared by two tasks opens once');
     await page.locator('.resume-all').waitFor({state:'detached'});
     // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
     await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);
