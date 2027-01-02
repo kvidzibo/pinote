@@ -239,6 +239,12 @@ test('changes to a completed task go to its session, which selects it again when
   for (let i = 0; i < 20 && !messages(); i++) await look();
   assert.equal(client.selection().selectedId, task.id); assert.equal(messages(), 1); assert.match(client.userMessages[0][0] as string, /needs changes.*\n\nKeep the old order\.$/s);
   assert.equal(LocalStore.changesWait(database, task.id), false);
+  // An answer to what the judge left to the user has words of its own.
+  const id = await run(), notes = notesVersion(database); notes.read(); const { started } = notes.ownTasks()[0]; notes.close();
+  LocalStore.recordVerdict(database, task.id, id, { verdict: 'needs_user', reason: 'Which?', model: null, thinking: null, usd: null, commits: {} }, '');
+  const { file, question } = LocalStore.finishedSession(database, task.id, id)!; assert.equal(question, 'Which?'); LocalStore.requestChanges(database, task.id, file, 'The old one.', started, true);
+  for (let i = 0; i < 20 && messages() < 2; i++) await look();
+  assert.equal(client.userMessages[1][0], `My answer about task #${task.id}, so you can go on:\n\nThe old one.`);
 });
 
 test('accepting a task in the desktop closes its idle Pi, if asked, but never one in use', async t => {
@@ -267,7 +273,10 @@ test('accepting a task in the desktop closes its idle Pi, if asked, but never on
     return client.choose();
   }), 0, 'The menu is open');
   const first = create(), second = create();
-  LocalStore.openTask(database, 'session', 'file', first.id); LocalStore.requestClose(database, first.id); plain('done', first.id);
+  // Each process that holds it is asked, so each counts.
+  LocalStore.openTask(database, 'session', 'file', first.id); const local = new DatabaseSync(`${database}.local.db`);
+  local.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(first.id, 'other', 'other', process.ppid); assert.equal(LocalStore.openTasks(database, [first.id, second.id]).get(first.id), 2);
+  assert.equal(LocalStore.requestClose(database, first.id).sessions, 2); local.prepare("DELETE FROM task_sessions WHERE session='other'").run(); local.prepare('DELETE FROM close_requests WHERE pid=?').run(process.ppid); local.close(); plain('done', first.id);
   assert.equal(LocalStore.takeClose(database, 'session', second.id), undefined); assert.equal(LocalStore.takeClose(database, 'session'), undefined, 'Another task came first');
   LocalStore.openTask(database, 'session', 'file', second.id); LocalStore.requestClose(database, second.id);
   const db = new DatabaseSync(database + '.local.db'); db.exec('UPDATE close_requests SET at=at-60000'); db.close();

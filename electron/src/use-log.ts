@@ -7,7 +7,7 @@ const USES = {
     'phone-send', 'preset', 'resume', 'review', 'schedule', 'settings', 'tags', 'templates', 'usage'],
   settings: SETTINGS_TABS,
   /** `custom` is any custom action, because their IDs belong to the user's settings. */
-  action: [...TASK_ACTION_IDS, 'unmark', 'reset', 'custom', 'mark', 'restore', 'undo', 'changes', 'resume-all', 'start-chain', ...BULK_ACTIONS.map(id => `bulk-${id}` as const)],
+  action: [...TASK_ACTION_IDS, 'unmark', 'reset', 'custom', 'mark', 'restore', 'undo', 'changes', 'answer', 'resume-all', 'start-chain', ...BULK_ACTIONS.map(id => `bulk-${id}` as const)],
 } as const;
 export type Uses = { [Event in keyof typeof USES]: typeof USES[Event][number] };
 
