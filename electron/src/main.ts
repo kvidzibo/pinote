@@ -22,6 +22,7 @@ import type { SendMode } from '../../pi/field-events.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
+import { useLine } from './use-log.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { compactTitle, imageHashes } from './image-refs.ts';
@@ -774,7 +775,7 @@ async function boot() {
       if (now - sent.asked > 30_000) { sent.asked = now; watching?.refreshSessions(); }
       if (now - sent.at < 60_000 || sent.noticed) continue;
       sent.noticed = true; log(`${sent.answer ? 'Answer about' : 'Requested changes of'} task ${id} not taken by its Pi session yet`);
-      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your ${sent.answer ? 'answer' : 'changes'} yet. It does once it is idle with an empty editor. ${sent.answer ? 'This needs pi-note 0.168.0: update an older one, then run /reload there.' : 'If it was opened before pi-note 0.153.0, run /reload there.'}`);
+      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your ${sent.answer ? 'answer' : 'changes'} yet. It does once it is idle with an empty editor. ${sent.answer ? 'This needs pi-note 0.170.0: update an older one, then run /reload there.' : 'If it was opened before pi-note 0.153.0, run /reload there.'}`);
     } catch { /* Busy: the next tick looks again. */ }
   };
   const waitingAlert = async (id: number) => {
@@ -1467,6 +1468,10 @@ async function boot() {
     try { trusted(event); } catch { return; }
     const drawn = perf.fromPage(records);
     if (drawn !== undefined) started('listMs', drawn);
+  });
+  ipcMain.on('use', (event, kind: unknown, name: unknown) => {
+    try { trusted(event); } catch { return; }
+    const line = useLine(kind, name); if (line) log(line);
   });
   const loaded = window.loadURL(`${origin}/index.html`);
   // Starting them earlier would delay the first list.

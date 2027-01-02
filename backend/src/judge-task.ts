@@ -8,10 +8,12 @@ import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension, type AskProgress } from './ask-model.ts';
 import { imageHashes, MARKDOWN } from './images.ts';
+import { fileProblem, MISSING, NOT_ATTACHED, type ListedFile } from './listed-files.ts';
 import { judge, sameTitle, type FollowUp, type KnownTasks, type ReasonLength, type Spec, type Work } from './judge.ts';
+import type { Source } from './preview.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
-import { NoteError, Store, type Id, type Note, type SuggestedTask } from './store.ts';
+import { NoteError, Store, type Id, type Note, type SuggestedFile, type SuggestedTask } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
@@ -163,6 +165,13 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 
 /** What the judge reads at most of pull requests and specs, and of one file the task only names, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
+const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
+/** Where a file that was opened really is. Throws if it is a link that leads from a Markdown file to another type, or out of the folder of the task. */
+function realFile(opened: number, path: string, folder: string | null): string {
+  const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
+  if (file.ino !== there.ino || file.dev !== there.dev || /\.md$/i.test(path) && !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) throw new NoteError('A link to another file.');
+  return real;
+}
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, as they are in its folder. Ends once they
  * have more than `room` characters. */
 function specs(store: Store, { text }: Note, folder: string | null, room: number): Spec[] {
@@ -174,17 +183,15 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     const file = store.image(hash);
     if (file?.mime === MARKDOWN) add({ name: names.get(hash) ?? 'attached.md', text: Buffer.from(file.bytes).toString() });
   }
-  const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
   // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
-  for (const [, , quoted, plain] of text.replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
+  for (const [, , quoted, plain] of text.replace(NOT_ATTACHED, '').replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
     if (room < 0) return found;
     const name = (plain ?? quoted).replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
     if (name.includes('://') || !isAbsolute(path)) continue; // Not from the web.
     const opened = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); // Before it is checked, so that nothing else can take its place.
     try {
-      const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
-      // A link in the folder must not lead to anything else.
-      if (seen.has(real) || !file.isFile() || file.ino !== there.ino || file.dev !== there.dev || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
+      const real = realFile(opened, path, folder), file = fstatSync(opened);
+      if (seen.has(real) || !file.isFile()) continue;
       seen.add(real);
       const text = file.size <= 4 * MAX_NAMED ? readFileSync(opened, 'utf8') : undefined; // At most four bytes each.
       add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
@@ -197,6 +204,31 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
 function knownTasks(store: Store, { id, tag }: Note, runs: { started: number; finished: number }[]): KnownTasks {
   const saved = store.outcome(id, Date.now(), runs.map(({ started, finished }) => [started, finished])).followUps;
   return { open: store.open_notes(tag).filter(note => note.id !== id && note.tag === tag && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title }) => title), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
+}
+/** What the agent listed with a draft, within the limits of `add`. It is read before anything is saved, and a file that cannot be used costs nothing else.
+ * `copy`: what an earlier verdict stored of one that is gone since. */
+async function readFiles(paths: string[], folder: string | null, copy: (path: string) => Uint8Array | undefined): Promise<ListedFile[]> {
+  const { readImage, readMarkdown } = await import('./preview.ts'), files: ListedFile[] = []; let images = 0, documents = 0;
+  for (const path of paths) {
+    const markdown = /\.md$/i.test(path), read = (source: Source) => markdown ? readMarkdown(path, source) : readImage(path, source);
+    let file: ListedFile;
+    if (markdown ? documents === 10 : images === 20) file = { path, problem: markdown ? 'More than 10 Markdown files' : 'More than 20 images' };
+    else try { file = { path, preview: await read({ check: opened => { realFile(opened, path, folder); } }) }; }
+    catch (error) {
+      if (cancellationSignal.aborted) throw error;
+      const problem = fileProblem(error), bytes = problem === MISSING ? copy(path) : undefined;
+      file = bytes ? { path, preview: await read({ copy: bytes }) } : { path, problem };
+    }
+    if (file.preview) { if (markdown) documents++; else images++; }
+    files.push(file);
+  }
+  return files;
+}
+/** How many files came with the suggested tasks, and why others did not. */
+function filesNote(files: SuggestedFile[]): string {
+  const problems = new Map<string, number>(); for (const { problem } of files) if (problem) problems.set(problem, (problems.get(problem) ?? 0) + 1);
+  const skipped = [...problems].map(([problem, count]) => `${count} ${problem}`).join(', ');
+  return files.length ? `; files: ${files.filter(({ problem }) => !problem).length} attached, ${files.filter(({ problem }) => problem).length} skipped${skipped && ` (${skipped})`}` : '';
 }
 /** Without a folder for it, a judgement is only not saved as a session. */
 function sessions(database: string): string | undefined {
@@ -214,12 +246,18 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   };
   if (!read(() => true)) return { changed: false };
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
-  const save = ({ followUps = [], ...verdict }: Omit<Verdict, 'commits'> & { followUps?: FollowUp[] }): JudgeResult => {
+  const save = async ({ followUps = [], ...verdict }: Omit<Verdict, 'commits'> & { followUps?: FollowUp[] }): Promise<JudgeResult> => {
+    const tasks: (Omit<FollowUp, 'files'> & { files?: ListedFile[] })[] = [];
+    for (const { files, ...task } of followUps) {
+      const known = files && read((store, note, folder) => ({ folder, files: store.suggestions(note.id).find(({ title, created }) => created === null && sameTitle(title, task.title))?.files }));
+      const copy = (path: string) => { const hash = known?.files?.find(file => file.path === path)?.hash; return hash === undefined ? undefined : read(store => store.image(hash)?.bytes); };
+      tasks.push({ ...task, ...(known && { files: await readFiles(files!, known.folder, copy) }) });
+    }
     let suggested: SuggestedTask[] = [];
     // An earlier list stays with any other verdict, for the next judgement.
-    const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, followUps, links); } finally { store.close(); } };
+    const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, tasks, links); } finally { store.close(); } };
     const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content, verdict.verdict === 'finished' ? suggest : undefined);
-    if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts.`);
+    if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts${filesNote(suggested.flatMap(({ files = [] }) => files))}.`);
     return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
   };
   try {
@@ -236,7 +274,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     size += found.specs.reduce((sum, { text }) => sum + (text?.length ?? 0), 0);
     if (size > MAX_READ) {
       const reason = `The judge reads at most ${MAX_READ.toLocaleString('en')} characters of pull requests and Markdown files, and these have more. Check them yourself.`;
-      return save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
+      return await save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
     }
     const { runs } = LocalStore.settledRuns(database, id), tasks = read((store, note) => knownTasks(store, note, runs));
     if (!tasks) return { changed: false };
@@ -244,7 +282,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
     const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
     const known = [...tasks.open, ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
-    return save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
+    return await save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;
     const { cause } = error as Error;

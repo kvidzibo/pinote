@@ -127,7 +127,7 @@ const ANSWERS = 'answers:';
 const plainContent = (content: unknown) => { const rest = String(content).replace(COMPACTS, ''); return (rest.startsWith(ANSWERS) ? rest.slice(ANSWERS.length) : rest).split(':')[0]; };
 /** Follows the content once the desktop weighed the session's prompt cache before it sent the reason. One that does not know this never did. */
 const WEIGHED = ':weighed';
-/** Begins the start time saved with an answer. Without it, a Pi from before 0.168.0 would take the answer for changes to a completed task. */
+/** Begins the start time saved with an answer. Without it, a Pi from before 0.170.0 would take the answer for changes to a completed task. */
 const USER_ANSWER = 'answer:';
 /** One process compacting the session for one send-back. */
 export type CompactClaim = { run: string; token: string };

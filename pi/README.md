@@ -377,6 +377,7 @@ Since 0.143.0, it also tells the agent to offer a chain whenever it suggests sev
 Since 0.146.0, it asks for 2-3 very short bullets under the title on what the task will do;
 desktop 0.200.0+ shows them when you hover over the task.
 Since 0.147.0, it tells the agent to attach the images and Markdown files a task relies on, except files in the repository, and to list them in the draft.
+Since 0.168.0, it also tells the agent to link each of them with its full path, so that Pinote can attach them if the judge suggests the draft later.
 
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 `pinote_add_prs` and `pinote_add_worktrees`.
@@ -415,9 +416,9 @@ missing metadata without repeating the original request over your follow-ups.
 The summary carries the earlier instructions.
 
 Since pi-note 0.129.0, tasks recorded as created by an agent include
-`"createdBy": "agent"`. Pi tells the model to verify their diagnosis, look for a
-better approach, and ask before changing the outcome or scope. Without the
-marker, the author is a person or unknown.
+`"createdBy": "agent"`. Pi tells the model to verify their diagnosis and amount
+of testing, look for a faster or better approach, and ask before changing the
+outcome or scope. Without the marker, the author is a person or unknown.
 
 By default (`taskContextUpdates`: `"append-only"` in `pi-note.json`), model
 requests keep all Pinote messages still in context. Set `"latest-only"` in

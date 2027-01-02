@@ -5,7 +5,9 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, appendFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { PNG } from 'pngjs';
 import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
 import { readMarkdown } from '../../src/preview.ts';
@@ -73,7 +75,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.139.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.140.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -611,6 +613,37 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   assert.equal(input().conversation.at(-1).text, report, 'Whole, also over 6,000 characters');
   assert.equal((await done(audit.run)).changed, false); assert.equal(store.get(id).state, 'in_progress'); assert.ok((await done(audit.run, true)).changed); assert.deepEqual((await ticks()).map(([, ticked]: any) => ticked), [true, true, true]);
   const drafted = (await accept()).created.map((created: number) => store.get(BigInt(created)).text); assert.deepEqual(drafted, [index, tax, 'Cache the prices\n\nShort.'].map(text => `${text}\n\nFollow-up of #${id}: Export orders`));
+
+  // Files listed with a draft are copied with the verdict, each to its own task, and named if they cannot be. Also in a database from before that.
+  const older = new DatabaseSync(paths.database); older.exec('ALTER TABLE suggested_tasks DROP COLUMN files'); older.close(); store.prune_images([]);
+  const files = join(root, 'listed'), png = (side: number) => PNG.sync.write(new PNG({ width: side, height: side })), hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex'); mkdirSync(files);
+  writeFileSync(join(files, 'spec.md'), '# Spec'); writeFileSync(join(files, 'goal.png'), png(2)); writeFileSync(join(files, 'other.png'), png(3)); writeFileSync(join(files, 'page.html'), '<p>');
+  // Same content as another one, and a link to something private.
+  writeFileSync(join(files, 'copy.md'), '# Spec'); writeFileSync(join(files, 'secret'), 'Key'); symlinkSync(join(files, 'secret'), join(files, 'link.md'));
+  const block = (title: string) => `\`\`\`\n${title}\nWhy.\n\`\`\``, listed = [`${block('Show totals')}\n\n- [spec.md](file://${files}/spec.md)\n- [copy](file://${files}/copy.md)\n- [link](${files}/link.md)\n- [page](${files}/page.html)\n\n![Goal](${files}/goal.png)\n![Gone](${files}/gone.png)`, `## Draft 2\n${block('Sort them')}\n![Other](${files}/other.png)`].join('\n\n');
+  const suggests = () => says({ to_read: true, follow_ups: [short('Show totals'), { ...short('Sort them'), changed: true }] }), given = async () => Object.values<any>((await snapshot()).suggestedFiles).map(files => files.map(({ name, problem }: any) => [name, problem]));
+  undo(); suggests(); await judged({}, listed); rmSync(files, { recursive: true });
+  assert.deepEqual(store.suggestions(id).filter(({ created }) => created === null).flatMap(({ files = [] }) => files.map(({ problem }) => problem)), [undefined, undefined, 'A link to another file', 'Only PNG, JPEG, GIF and WebP images are supported', undefined, 'Missing', undefined]);
+  // Judged again after they are gone, and pruned before the tasks exist.
+  store.prune_images([]); suggests(); const copied = await judged({}, listed.replace(/- \[(spec|link).*\n/g, '')); assert.ok((await done(copied.run, true)).changed);
+  assert.deepEqual(await given(), [[['copy.md', undefined], ['page.html', 'Missing'], ['goal.png', undefined], ['gone.png', 'Missing']], [['other.png', undefined]]]); assert.deepEqual(store.prune_images([]), []);
+  const made = (await accept()).created.map((created: number) => store.get(BigInt(created)).text), skipped = (name: string) => `Listed with this draft, but not attached: \`${files}/${name}\` (Missing)`;
+  assert.deepEqual(made, [`Show totals\nWhy.\n\nFollow-up of #${id}: Export orders\n\n[copy.md](pinote:sha256-${hash('# Spec')})\n\n${skipped('page.html')}\n\n![goal](pinote:sha256-${hash(png(2))})\n\n${skipped('gone.png')}`,
+    `Sort them\n\nShort.\n\nFollow-up of #${id}: Export orders\n\n![other](pinote:sha256-${hash(png(3))})`]);
+  assert.deepEqual(store.prune_images([]), []); assert.ok(store.image(hash(png(3))));
+  // What is at such a path later does not say what the task is about.
+  const notes = join(root, 'later.md'); undo(); says({ to_read: true, follow_ups: [short('Show less')] }); assert.ok((await done((await judged({}, `${block('Show less')}\n[later](${notes})`)).run, true)).changed);
+  const less = store.get(BigInt((await accept()).created[0])); assert.match(less.text, /not attached: `.*later\.md` \(Missing\)$/); writeFileSync(notes, 'Other'); store.transition(less.id, 'start');
+  LocalStore.recordRun(paths.database, { id: 'less', task: Number(less.id), file, started: now, finished: now + runs * 1000, usd: null }); LocalStore.recordStop(paths.database, Number(less.id), 'less');
+  const now2 = store.get(less.id); await call('judge', { id: Number(less.id), revision: now2.updated_at, run: 'less', content: judgedContent({ started: store.last_start(less.id), tag: now2.tag, text: now2.text, agent_notes: now2.agent_notes }), model: 'hosted/large', prs: [] }); assert.deepEqual([input().task, input().specs], [less.text, undefined]);
+  // A file the task has no room for is not kept.
+  store.prune_images([]); mkdirSync(files); const many = Array.from({ length: 12 }, (_, i) => join(files, `${i}.png`)); many.forEach((path, i) => writeFileSync(path, png(10 + i))); undo(); says({ to_read: true, follow_ups: [short('Long')] });
+  await judged({}, `${block('Long\n' + 'x '.repeat(15_980))}\n${many.map(path => `![](${path})`).join('\n')}`); const problems = store.suggestions(id).at(-1)!.files!.map(({ problem }) => problem);
+  assert.ok(!problems[0] && problems.at(-1) === 'Note text cannot exceed 32768 characters'); assert.deepEqual(store.prune_images([]), []); rmSync(files, { recursive: true });
+  // Once a suggestion is gone, so are its files.
+  mkdirSync(files); writeFileSync(join(files, 'goal.png'), png(4)); writeFileSync(join(files, 'page.html'), '<p>'); undo(); const shown = `${block('Show more')}\n![Goal](${files}/goal.png)\n[page](${files}/page.html)`;
+  says({ to_read: true, follow_ups: [short('Show more')] }); assert.ok((await done((await judged({}, shown)).run, true)).changed); assert.deepEqual(await given(), [[['goal.png', undefined], ['page.html', 'Only PNG, JPEG, GIF and WebP images are supported']]]);
+  assert.ok(!store.prune_images([]).includes(hash(png(4)))); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

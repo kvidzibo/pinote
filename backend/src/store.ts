@@ -11,6 +11,7 @@ import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, MARKDOWN, type ImageInfo, type StoredInfo } from './images.ts';
 import type { Preview } from './preview.ts';
+import { fileName, fileProblem, notAttached, type ListedFile } from './listed-files.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
@@ -34,7 +35,9 @@ export interface Deferral { id:number; created:string; event:string|null }
 /** A task shown by its title, such as one that followed from another. */
 export interface OutcomeTask { id:number; title:string; state:string }
 /** A task the judge suggests to create once another one is done. `chosen`: the user ticked or unticked it. `created`: the task made from it. */
-export interface SuggestedTask { id:number; title:string; /** One line about it, or of more than one, the whole task as its agent drafted it, with its title. */ text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null; /** Created with others, it is the step after them in a chain. */ linked?:true }
+export interface SuggestedTask { id:number; title:string; /** One line about it, or of more than one, the whole task as its agent drafted it, with its title. */ text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null; /** Created with others, it is the step after them in a chain. */ linked?:true; files?:SuggestedFile[] }
+/** A file listed with a suggested task. `text` is what it adds to the created one: a reference to the stored copy or, with a `problem`, a line that names it. */
+export interface SuggestedFile { path:string; name:string; text:string; /** Of the stored copy. */ hash?:string; problem?:string }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null;
@@ -46,6 +49,8 @@ const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const missingChain='This task chain no longer exists.';
 const titleSQL=(text:string)=>`substr(${text},1,instr(${text}||char(10),char(10))-1)`;
 const shortTitle=(title:string)=>[...title].slice(0,200).join('');
+/** A suggested task as it is created, without its files. */
+const followUpText=(id:Id,followed:string,title:string,text:string)=>[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(followed))}`].join('\n\n').trimEnd();
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
 function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
@@ -568,25 +573,39 @@ export class Store {
   /** What the judge suggested for a task: all of it, or only what a stop of its agent left open. */
   suggestions(id:Id,run?:string):SuggestedTask[] {
     return !this.suggests()?[]:this.query(`SELECT * FROM suggested_tasks WHERE note_id=?${run===undefined?'':' AND run=? AND created_id IS NULL'} ORDER BY id`,id,...(run===undefined?[]:[run]))
-      .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id),...(r.linked&&{linked:true as const})}));
+      .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id),...(r.linked&&{linked:true as const}),...(r.files&&{files:JSON.parse(r.files)})}));
   }
   /** Replaces what was suggested before, except for what was created already. The user's choice stays with a title, also of a task that is not suggested now but again later. */
-  suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean}[],linked=false):SuggestedTask[] {
+  suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean;files?:ListedFile[]}[],linked=false):SuggestedTask[] {
     return this.transaction(()=>{
       if(!tasks.length&&!this.suggests()) return [];
       this.connection.exec(`CREATE TABLE IF NOT EXISTS suggested_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL REFERENCES notes(id), run TEXT NOT NULL,
-        title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id), linked INTEGER NOT NULL DEFAULT 0)`);
+        title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id), linked INTEGER NOT NULL DEFAULT 0, files TEXT)`);
       // Made before 0.134.0.
       if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='linked'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN linked INTEGER NOT NULL DEFAULT 0');
+      // Made before 0.139.0.
+      if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='files'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN files TEXT');
       const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
       this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
       this.run("UPDATE suggested_tasks SET run='' WHERE note_id=? AND created_id IS NULL",id);
-      for(const {title,text,important} of tasks) {
+      const followed=this.get(id).text; // Once it changes, the verdict is outdated, and none of these are created.
+      for(const {title,text,important,files=[]} of tasks) {
         const choice=before.get(caseFold(title));
         if(choice) this.run('DELETE FROM suggested_tasks WHERE id=?',choice.id);
-        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked) VALUES (?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked));
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked,files) VALUES (?,?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked),files.length?JSON.stringify(this.keepFiles(followUpText(id,followed,title,text),files)):null);
       }
       return this.suggestions(id,run);
+    });
+  }
+  /** Stores what a suggested task brings, as /tmp may be empty by the time it is created. `body` is the rest of its text. */
+  private keepFiles(body:string,files:ListedFile[]):SuggestedFile[] {
+    return files.map(({path,preview,problem})=>{
+      const name=fileName(path), add=(next:string)=>{ const text=validate_text(next).slice(body.length); body+=text; return text; };
+      if(preview) try {
+        const hash=createHash('sha256').update(preview.bytes).digest('hex'), text=add(preview.attach(body,hash)); this.insertImage(preview.bytes,preview.info); return {path,name,text,hash};
+      } catch(error) { problem=fileProblem(error); }
+      let text=''; try { text=add(body+'\n\n'+notAttached(path,problem!)); } catch { /* Only the card names it. */ }
+      return {path,name,text,problem};
     });
   }
   /** The user's choice. False once the task was created, or the judge replaced its list. */
@@ -599,8 +618,8 @@ export class Store {
     const note=this.get(id), run=judged??LocalStore.reviewed(this.database,Number(id),judgedContent({started:this.last_start(id),tag:note.tag,text:note.text,agent_notes:note.agent_notes}));
     const ticked=run===undefined?[]:this.suggestions(id,run).filter(task=>task.ticked);
     if(!ticked.length) return;
-    const tasks=ticked.map(({id:suggestion,title,text})=>{
-      const body=[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(note.text))}`].join('\n\n');
+    const tasks=ticked.map(({id:suggestion,title,text,files=[]})=>{
+      const body=followUpText(id,note.text,title,text)+files.map(file=>file.text).join('');
       const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{related:id});
       this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
       return {id:Number(created),title};
@@ -830,12 +849,13 @@ export class Store {
     if(!this.hasImages()) return null;
     const r=this.row('SELECT mime,bytes FROM images WHERE hash=?',hash); return r?{mime:r.mime,bytes:r.bytes}:null;
   }
-  /** Deletes images that no task text (in any state) or kept draft references. History is not a reference. */
+  /** Deletes images that no task text (in any state), suggested task or kept draft references. History is not a reference. */
   prune_images(keep:Iterable<string>):string[] {
     return this.transaction(()=>{
       if(!this.hasImages()) return [];
       const used=new Set(keep);
       for(const r of this.query('SELECT text FROM notes')) for(const hash of imageHashes(r.text)) used.add(hash);
+      if(this.suggests()) for(const r of this.query('SELECT * FROM suggested_tasks WHERE created_id IS NULL')) for(const hash of imageHashes(r.text+(r.files??''))) used.add(hash);
       const removed=this.query('SELECT hash FROM images ORDER BY hash').map(r=>r.hash as string).filter(hash=>!used.has(hash));
       for(const hash of removed) this.run('DELETE FROM images WHERE hash=?',hash);
       return removed;

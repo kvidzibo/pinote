@@ -295,6 +295,22 @@ cases to counts or totals already covered by summaries. Percentiles combined
 from histograms are approximate. The time filter uses each entry's timestamp,
 so a summary at the boundary can include activity from before the range.
 
+### Use log
+
+Electron writes one line to `app.log` for each page or Settings tab the user
+opens and each task action they use, such as `Used page review`,
+`Used settings usage` or `Used action start`. The names are fixed in
+`electron/src/use-log.ts`, and the main process drops any other, so no task
+content gets in. Every custom action counts as `custom`. What the app opens by
+itself, such as the report of tasks received from a phone or the tab Settings
+opens on, is not logged. Opening a page through a task action writes both lines.
+
+`app.log` is not rotated. To rank everything by use:
+
+```sh
+grep -hoE 'Used (page|settings|action) [a-z-]+$' ~/.local/state/pinote/electron/*/app.log | sort | uniq -c | sort -rn
+```
+
 ## Android app
 
 `android/` is [Pinote for Android](android.md), a task editor that keeps its
