@@ -2594,7 +2594,9 @@ try {
     await page.keyboard.press('Home'); assert.equal(await manage.isVisible(),true);
     await closeSettings(page); await page.keyboard.press('Escape');
     await page.getByRole('dialog',{name:'New-task tag',exact:true}).waitFor({state:'detached'});
-    await openSettingsTab(page,'tags');
+    // As in the tag picker, the tag of the newest task is first. Settings opens on it.
+    await openSettingsTab(page,'tags'); const newest = call('snapshot',{view:'active'}).tags.map(({name})=>name).reverse(); assert.ok(newest.length>1);
+    await manage.getByRole('heading',{name:newest[0],exact:true}).waitFor(); assert.deepEqual(await manage.getByRole('group',{name:'Saved tags',exact:true}).getByRole('button').allTextContents(),newest);
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     const create = page.getByRole('dialog',{name:'New tag',exact:true});
     await create.getByRole('textbox',{name:'Name',exact:true}).fill('pinote');

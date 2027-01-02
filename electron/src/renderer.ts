@@ -10,7 +10,7 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
+import type { JudgeDetails, JudgeEntry, OpenQuestion, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
 import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -142,8 +142,16 @@ function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { bulkBar.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
-  restoreScroll(); placeDock();
+  if (top) { bulkBar.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  placeAlertBar(); restoreScroll(); placeDock();
+}
+/** Watcher alerts stand in the judge strip while that is beside the list. Otherwise they have a line of their own: below the list, or above it with the editor on top. */
+const alertsInStrip = () => alertBar.parentElement === $('judge-strip');
+function placeAlertBar(): void {
+  const top = state.composerAtTop === true, before = !top && judgeStripShown() ? lastPart.previousElementSibling : top ? filterBar : pinned;
+  if (before === alertBar || before!.nextElementSibling === alertBar) return;
+  const focused = alertBar.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
+  before!.after(alertBar); focused?.focus({ preventScroll: true });
 }
 function applyWindowSettings({ pinPlace }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
 function restoreScroll(): void {
@@ -211,7 +219,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + $('composer').offsetHeight + (bulkBar.hidden ? 0 : bulkBar.offsetHeight + 5) + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden || alertsInStrip() ? 0 : 36) + (kept.childElementCount ? 5 : 0) + $('composer').offsetHeight + (bulkBar.hidden ? 0 : bulkBar.offsetHeight + 5) + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560 + beside
     : laterOpen || paged ? 320 + beside : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -2225,8 +2233,8 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions work here.')),
   settingSection('Judge',
     settingRow('Judge', judgeOn, 'Turns the judge on or off for all tasks. Off: no task is judged, also one with Judge on, and Pinote does nothing about earlier verdicts. With Watcher alerts on Judge decides, alerts are then only marked. Your choices here and in Launch options stay for when you turn it on again. Needs a judge model.'),
-    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the task’s text, its fields and your conversation with the agent, without tool output, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
-    settingRow('Show judge status', judgeStatus, 'A line above the editor says what the judge is doing, how many tasks wait for it and what it decided last. Click it for the Judge log.'),
+    settingRow('Judge model', judgeRow, judgeLevel, 'Judges an agent that stopped, for tasks with Judge on in Launch options, once their PRs are green. It gets the task, your conversation with the agent, the diffs of open PRs and the titles of open tasks. None: no task is judged.'),
+    settingRow('Show judge status', judgeStatus, 'A line above the editor says what the judge is doing, how many tasks wait for it and what it decided last. Click it for the Judge log. Unless the editor is at the top, it has the watcher alerts, too, which otherwise get a line of their own.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important. With a report to read, it still waits for you.'), startsNextRow,
@@ -2916,6 +2924,12 @@ function shortReason(task: Task, { situation }: Situated): string {
   const verdict = active?.verdicts?.[task.id];
   return situation === 'judge' && verdict?.verdict === 'send_back' && !verdict.outdated ? 'send back' : SITUATIONS[situation].reason;
 }
+/** What a task the judge found finished still needs, if anything. It changes with the state of its PRs. */
+function finishedNeeds(task: Task): string | undefined {
+  const states = prStates.get(task.id), left = outlooks?.get(task.id)?.left, open = linkedPRs(task).filter(({ url }) => states?.[url] !== 'merged');
+  if (open.length && !open.some(({ url }) => states?.[url] === 'closed')) return `Waits until you merge ${open.map(({ number }) => `#${number}`).join(', ')}`;
+  return left && left[0]!.toUpperCase() + left.slice(1);
+}
 /** Why a task needs the user, for the line below its title. Nothing where there is no more to say than its status does. */
 function neededFor(task: Task, found: Situated): string | undefined {
   const { situation } = found, alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), verdict = active?.verdicts?.[task.id], sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1);
@@ -2926,9 +2940,7 @@ function neededFor(task: Task, found: Situated): string | undefined {
   if (alert && situation !== 'needs-you') return alert.messages.join(' · ');
   if (verdict && !verdict.outdated) {
     if (verdict.verdict !== 'finished') return verdict.reason;
-    const states = prStates.get(task.id), open = linkedPRs(task).filter(({ url }) => states?.[url] !== 'merged');
-    if (open.length && !open.some(({ url }) => states?.[url] === 'closed')) return `Finished. Waits until you merge ${open.map(({ number }) => `#${number}`).join(', ')}`;
-    return `Finished. ${outlook?.left ? sentence(outlook.left) : verdict.reason}`;
+    return `Finished. ${finishedNeeds(task) ?? verdict.reason}`;
   }
   return situation === 'closed' ? sentence(statusReason(task, found)) : outlook?.gaveUp && 'The judge failed too often, and gave up';
 }
@@ -3035,10 +3047,11 @@ function judgeBadge(plan: string, style: TaskRowStyle = 'icon'): HTMLElement {
   if (style !== 'icon') item.append(el('span', 'Judge', style === 'both' ? 'spare' : undefined));
   return item;
 }
-function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
+/** What the judge said last. `note` follows its verdict: what the task waits for, or that an answer was sent. */
+function verdictLine(judged: TaskVerdict, task: number, note?: string): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
   badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
-  text.append(el('strong', `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}. `), reason);
+  text.append(el('strong', `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}. `), ...note ? [el('strong', note + '. ')] : [], reason);
   line.title = [model ? `${model} · ${thinking} thinking` : 'From the PR checks, without a model', usd === null ? '' : '$' + usd.toFixed(3), new Date(at).toLocaleString()].filter(Boolean).join(' · ');
   line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
@@ -3046,7 +3059,7 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
 /** A watcher alert on the task page, and the way to its menu also while the status is about something else. */
 function alertLine(alert: WatcherAlert, task: Task): HTMLElement {
   const line = el('p', undefined, 'verdict-line alerted'), text = el('span'), icon = iconImage({ src: 'icons/bot-alert.svg' }); icon.alt = '';
-  text.append(el('strong', `${alert.messages.join('. ')}. `), alertLook(alert).long);
+  text.append(el('strong', `${alert.messages.join('. ')}. `), alertLook(alert).long, ...alert.session?.note ? [' ', el('span', alert.session.note, 'alert-note')] : []);
   const open = button({ src: 'icons/lucide-bot.svg' }, 'Who fixes this alert', () => alertMenu(task)); open.setAttribute('aria-haspopup', 'dialog');
   line.append(icon, text, open); return line;
 }
@@ -3399,6 +3412,15 @@ function transitionSelected(action: 'done' | 'rm'): void {
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
   const status = el('p', `${action === 'rm' ? 'Started ones are marked as failed. All' : 'They'} move to the archive, where you can duplicate them.`);
   modal.panel.append(status);
+  if (action === 'done') {
+    const more = el('p'), plural = (count: number, name: string) => `${count} ${name}${count === 1 ? '' : 's'}`; status.after(more);
+    modal.update = () => {
+      const made = tasks.reduce((sum, task) => sum + followUps(task).filter(({ ticked }) => ticked).length, 0), closed = state.acceptClosesPi ? tasks.filter(task => judgedComplete(task) && active?.openTasks?.includes(task.id)).length : 0;
+      const text = [made && `creates ${plural(made, 'follow-up task')}`, closed && `closes ${plural(closed, 'Pi session')}`].filter(Boolean).join(' and ');
+      put(more, { hidden: !text, textContent: text && `This also ${text}.` });
+    };
+    modal.update();
+  }
   modal.close = () => { if (!modal.panel.inert) close(); };
   dialogButtons(modal.panel, close, verb, async () => {
     modal.panel.inert = true;
@@ -3890,7 +3912,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const metrics = reviewMetrics();
   header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), alertSlot = el('div'), taskText = el('div');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), alertSlot = el('div'), chainSlot = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
@@ -3903,7 +3925,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
-  reportBody.append(strip, news, alertSlot, verdict, progress, summary, taskText);
+  reportBody.append(chainSlot, strip, news, alertSlot, verdict, progress, summary, taskText);
   const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
   /** The first line of the text in sight. */
   const readingLine = () => {
@@ -3992,15 +4014,20 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, tasks.map(({ ticked, ...rest }) => rest)]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : [])); }
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), asked = openQuestion(task), lost = active?.lostSessions?.[id], found = statusOf(task);
+    // While an alert has the task, its line says what is next.
+    const note = asked?.sent ? 'Your answer waits until its Pi session takes it, which needs pi-note 0.167.0 or newer' : judged?.verdict === 'finished' && !judged.outdated && found && SITUATIONS[found.situation].yours && !watcherAlerts.has(id) ? finishedNeeds(task) : undefined;
+    const judgedKey = JSON.stringify([judged, complete, note, tasks.map(({ ticked, ...rest }) => rest)]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id, note)] : [])); }
     for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
     const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
     if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
+    const chain = active?.chains?.find(({ steps }) => steps.flat().some(task => task.id === id)), chainKey = JSON.stringify(chain);
+    if (chainSlot.dataset.key !== chainKey) { chainSlot.dataset.key = chainKey; chainSlot.replaceChildren(...(chain ? [chainPlace(chain, id)] : [])); }
     const plan = !judged && judgeOn(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion()]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, asked && [asked.run, asked.sent, lost, active?.liveSessions?.includes(lost!)], actionsVersion()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) { const focused = shown === document.activeElement; shown.replaceWith(next); if (focused) next.focus(); }
@@ -4046,6 +4073,15 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
+/** Where a task is in its chain, and the tasks that follow it. */
+function chainPlace({ steps }: Chain, id: number): HTMLElement {
+  const line = el('p', undefined, 'page-chain'), at = steps.findIndex(step => step.some(task => task.id === id)), next = steps[at + 1] ?? [];
+  line.append(chainBar(steps.flat()), `Step ${at + 1} of ${steps.length} · ${next.length ? 'then' : 'the last'}`, ...next.flatMap(({ id, title, state }, index) => {
+    const open = textButton(compactTitle(title), () => openById(id, state)); open.className = 'task-link'; open.title = `Open task #${id}`;
+    return index ? [', ', open] : [' ', open];
+  }));
+  return line;
+}
 /** Opens a task wherever it is by now. */
 function openById(id: number, state: string): unknown {
   const task = active?.notes.find(note => note.id === id);
@@ -4056,71 +4092,97 @@ async function openCreated(id: number): Promise<unknown> {
   const scheduled = active?.notes.some(note => note.id === id) ? undefined : await call('snapshot', { view: 'scheduled' });
   return openById(id, scheduled?.notes.some(note => note.id === id) ? 'scheduled' : 'done');
 }
-/** Sends what should change to the Pi session of a task the judge found finished. */
-async function requestChanges(task: Task, { run }: FinishedByAgent, message: string): Promise<boolean> {
-  if (busyTasks.has(task.id)) return false;
+/** Sends the user's text to the Pi session of a task the judge found finished, or has a question about. `failure` says why not, beside the text: only an unknown outcome needs the notice. */
+async function sendToSession(task: Task, run: string, message: string): Promise<{ result: Operations['request_changes']['result'] | null; failure?: string }> {
+  let failure: string | undefined;
+  const result = await submit(true, async (): Promise<Result<Operations['request_changes']['result'] | null>> => {
+    const answer = await api.requestChanges({ ...target(task), run, message });
+    if (answer.ok || answer.error.code === 'unknown') return answer;
+    failure = answer.error.message; return { protocol: 1, ok: true, result: null };
+  });
+  if (result?.resumed) resumedAt.set(result.resumed, Date.now());
+  return { result, failure };
+}
+/** The same from the task's page, which closes once it is sent. */
+async function replyToSession(task: Task, run: string, message: string): Promise<{ sent: boolean; failure?: string }> {
+  if (busyTasks.has(task.id)) return { sent: false };
   const review = layers.find(l => l.kind === 'review' && l.taskId === task.id), restoreFocus = holdRowFocus(task.id);
   setBusy([task.id], true);
   try {
-    const result = await submit(true, () => api.requestChanges({ ...target(task), run, message }));
-    if (!result) return false;
-    if (result.resumed) resumedAt.set(result.resumed, Date.now());
+    const { result, failure } = await sendToSession(task, run, message);
+    if (!result) return { sent: false, failure };
     review?.close(); await refreshAfterWrite(); showSaved(task.id);
-    return true;
+    return { sent: true };
   } finally { setBusy([task.id], false); restoreFocus(); }
 }
-/** The changes a finished task needs, written under its report. Unsent text stays in the state. */
+/** What the judge left to the user and can be answered here: its reason, and the session the answer goes to. */
+function openQuestion(task: Pick<Task, 'id'>): OpenQuestion & { reason: string } | undefined {
+  const asked = active?.questions?.[task.id], judged = active?.verdicts?.[task.id];
+  return asked && judged?.verdict === 'needs_user' && !judged.outdated ? { ...asked, reason: judged.reason } : undefined;
+}
+const answerGoes: Record<OpenQuestion['session'], string> = { open: 'Sends this to its Pi session', closed: 'Resumes its Pi session in Kitty and sends this', gone: 'Starts a new Pi session with this, as its own is gone', busy: 'Its Pi session works on another task now. Send this once that session is free or closed' };
+/** The changes a finished task needs, or the answer to what the judge left to the user, written under the report. Unsent text stays in the state. */
 function reviewReply(id: number, redraw: (task: Task) => void) {
   const box = el('div', undefined, 'review-reply'), text = el('textarea');
-  const hint = el('p', undefined, 'tag-hint'); hint.setAttribute('role', 'status');
+  const hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'); hint.setAttribute('role', 'status'); failed.setAttribute('role', 'alert'); failed.hidden = true;
   // The saved draft holds twice the text a task takes.
-  text.rows = 3; text.maxLength = 65536; text.setAttribute('aria-label', 'Requested changes'); box.hidden = true;
-  box.append(text, hint);
-  // `opened` is undefined until Request changes or Cancel is used: a kept draft then shows itself.
-  let task: Task, shown = false, opened: boolean | undefined, control: HTMLButtonElement | undefined;
+  text.rows = 3; text.maxLength = 65536; box.hidden = true;
+  box.append(text, failed, hint);
+  // `opened` is undefined until Request changes, Answer or Cancel is used: a kept draft then shows itself. `answers`: the text is an answer.
+  let task: Task, shown = false, answers = false, opened: boolean | undefined, control: HTMLButtonElement | undefined;
   const draft = () => { const kept = state.replies?.[id]; return kept?.action === 'changes' ? kept : undefined; };
   const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
   // Text for an earlier report stays, but is sent only after an edit.
   let changed = false;
-  const about = () => { const found = judgedComplete(task); return Array.from(found ? found.run + found.reason : '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0); };
+  /** What the text is about. An answer that was sent waits for its session, so there is nothing to answer. */
+  const subject = () => { const asked = openQuestion(task); return judgedComplete(task) ?? (asked?.sent ? undefined : asked); };
+  const about = () => { const found = subject(); return Array.from(found ? found.run + found.reason : '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0); };
   const blocked = () => {
     const kept = draft();
-    return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
+    return readonly || busyTasks.has(id) || closedEdits.has(id) || !subject() || answers && openQuestion(task)?.session === 'busy' || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
   };
   const sync = () => {
     text.readOnly = readonly || busyTasks.has(id);
     if (control) control.disabled = blocked();
-    const note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
-      : changed ? 'The report changed since you began writing · edit before sending' : 'Ctrl+Enter sends · draft is kept if you leave';
+    const asked = answers ? openQuestion(task) : undefined, note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
+      : answers && !subject() ? 'Nothing to answer now: its agent goes on, or you answered already · draft is kept'
+      : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + ' · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
     if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {
     task = next;
-    const kept = draft(), show = !!judgedComplete(task) && (opened ?? !!kept);
-    if (show !== shown) { shown = show; box.hidden = !show; text.value = show && kept ? kept.text : ''; changed = false; }
-    if (shown && kept && kept.about !== about()) changed = true;
+    // What is being written does not go away when its agent goes on meanwhile.
+    const kept = draft(), found = subject(), show = (!!found || shown && answers && !!text.value) && (opened ?? (shown || !!kept));
+    if (found) { answers = !judgedComplete(task); const label = answers ? 'Answer' : 'Requested changes'; if (text.getAttribute('aria-label') !== label) text.setAttribute('aria-label', label); }
+    if (show !== shown) { shown = show; box.hidden = !show; text.value = show && kept ? kept.text : ''; changed = false; failed.hidden = true; }
+    if (found && shown && kept && kept.about !== about()) changed = true;
     sync();
   }
   async function send() {
-    const complete = judgedComplete(task);
-    if (!shown || !complete || blocked()) return;
-    const sending = requestChanges(task, complete, text.value); sync();
-    if (await sending) forget(); else sync();
+    const found = subject();
+    if (!shown || !found || blocked()) return;
+    failed.hidden = true;
+    const sending = replyToSession(task, found.run, text.value); sync();
+    const { sent, failure } = await sending;
+    if (sent) { forget(); return; }
+    if (failure) { failed.textContent = `Not sent: ${failure} Your text is kept.`; failed.hidden = false; }
+    sync();
   }
   function toggle(open: boolean) {
     opened = open; update(task); redraw(task);
-    if (open) text.focus();
+    // A low window has little room beside the box: what it is about stays in sight.
+    if (open) { text.focus(); box.closest('.panel')?.querySelector('.verdict-line')?.scrollIntoView({ block: 'nearest' }); }
   }
   text.addEventListener('input', () => {
     if (shown && text.value) { (state.replies ??= {})[id] = { action: 'changes', text: text.value, about: about() }; saveSoon(); } else forget();
-    changed = false;
+    changed = false; failed.hidden = true;
     sync();
   });
   text.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault(); void track(send());
   });
-  return { box, update, send, toggle, active: () => shown, attach: (button: HTMLButtonElement) => { control = button; sync(); } };
+  return { box, update, send, toggle, active: () => shown, answers: () => answers, attach: (button: HTMLButtonElement) => { control = button; sync(); } };
 }
 
 /** The task's status as its row has it, or else whether it was started. */
@@ -4136,18 +4198,21 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly || closedEdits.has(task.id)), label);
     bar.append(control); return control;
   };
-  if (!judgedComplete(task)) {
+  const asked = openQuestion(task), complete = judgedComplete(task), lost = active?.lostSessions?.[task.id];
+  if (reply.active()) {
+    add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector<HTMLButtonElement>('.reply')?.focus(); });
+    const send = add({ src: customIconUrl('send') }, reply.answers() ? 'Send answer' : 'Send changes', reply.send); send.classList.add('primary'); reply.attach(send);
+  } else if (complete) {
+    add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true)).classList.add('reply');
+    add('done', acceptLabel(task), () => transition(task, 'done')).classList.add('primary', 'accept');
+  } else {
     const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch);
     // Does what the first start button of its row does.
     const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
     const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
-    add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary');
-  } else if (reply.active()) {
-    add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
-    const send = add({ src: customIconUrl('send') }, 'Send changes', reply.send); send.classList.add('primary'); reply.attach(send);
-  } else {
-    add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-    add('done', acceptLabel(task), () => transition(task, 'done')).classList.add('primary', 'accept');
+    if (asked && lost && !active?.liveSessions?.includes(lost)) add({ src: customIconUrl('clock') }, 'Resume session', () => resumeSession(task, lost));
+    const main = add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next));
+    if (asked && !asked.sent) add({ src: customIconUrl('message-square') }, 'Answer', () => reply.toggle(true)).classList.add('primary', 'reply'); else main.classList.add('primary');
   }
 }
 
@@ -4179,6 +4244,12 @@ function drawProgress(node: HTMLElement, name: string, progress: number): void {
   node.setAttribute('role', 'img'); node.setAttribute('aria-label', node.title);
 }
 
+/** A chain as a bar: a part for each task, in the colour of its state. */
+function chainBar(tasks: ChainTask[]): HTMLElement {
+  const bar = el('span', undefined, 'chain-bar'); bar.classList.toggle('dense', tasks.length > 12);
+  bar.append(...tasks.map(({ state }) => el('span', undefined, state === 'done' ? 'done' : state === 'in_progress' ? 'now' : undefined)));
+  return bar;
+}
 // One line under a chain's current tasks stands for the whole chain.
 const chainLines = new Map<number, { node: HTMLElement; key: string }>(), openChains = new Set<number>();
 function chainLine(chain: Chain): HTMLElement {
@@ -4207,9 +4278,7 @@ function chainLine(chain: Chain): HTMLElement {
     renderTasks();
   });
   summary.classList.add('chain-summary'); summary.setAttribute('aria-expanded', String(expanded));
-  const bar = el('span', undefined, 'chain-bar'), text = el('span', done, 'chain-title');
-  bar.classList.toggle('dense', all.length > 12);
-  bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
+  const bar = chainBar(all), text = el('span', done, 'chain-title');
   const chevron = el('span', expanded ? '▾' : '▸', 'tag-chevron');
   if (ready.length) {
     // The line stays the same when it opens: with the start button growing or moving, a double-click could start tasks.
@@ -5937,8 +6006,8 @@ function drawAlertBar(): void {
   alertBar.classList.toggle('both', buttons.length > 1);
   alertBar.replaceChildren(summary, ...buttons);
   if (focused) (alertBar.hidden ? composer : buttons[0] ?? composer).focus();
-  if (hidden !== alertBar.hidden) fitWindow();
-  fitAlertBar();
+  if (hidden !== alertBar.hidden && !alertsInStrip()) fitWindow();
+  fitJudgeStrip(); fitAlertBar();
 }
 /** What does not fit is out of sight for the keyboard too. */
 function fitAlertBar(): void { const parts = alertBar.querySelector<HTMLElement>('.alert-parts'); if (parts) for (const part of parts.children) (part as HTMLElement).inert = (part as HTMLElement).offsetTop >= parts.offsetTop + parts.offsetHeight; }
@@ -6807,7 +6876,7 @@ function manageTags(modal: Pane, selected?: string): void {
   const defaults = button('settings', 'Defaults', () => leaveName(() => { selected = undefined; general = true; draw(); })); defaults.append(el('span', 'Defaults'));
   sidebar.append(searchBar, count, defaults, list, el('p', 'Tags stay saved without tasks.', 'tag-hint'));
   const editor = el('div', undefined, 'tag-editor'); layout.append(sidebar, editor); modal.panel.append(layout);
-  selected ??= active?.tags[0]?.name;
+  selected ??= active?.tags.at(-1)?.name;
   // `general`: Defaults is shown instead of a tag. `editorTag` is the tag in the editor, null for Defaults.
   let general = selected === undefined, lastDraw = '', listSelection: string | undefined, editorTag: string | null | undefined, saving = false;
   let folder: { path: HTMLElement; clear: HTMLButtonElement; missing: HTMLElement } | undefined, launch: ReturnType<typeof launchPickers.launchModel.row>[] = [];
@@ -6872,7 +6941,8 @@ function manageTags(modal: Pane, selected?: string): void {
     editor.append(danger);
   };
   const draw = () => {
-    const tags = active?.tags ?? [], query = search.value.trim().toLocaleLowerCase();
+    // The tag of the newest task first, as in the tag picker.
+    const tags = [...(active?.tags ?? [])].reverse(), query = search.value.trim().toLocaleLowerCase();
     const matches = tags.filter(tag => tag.name.toLocaleLowerCase().includes(query));
     count.textContent = query ? `${matches.length} of ${tags.length} tags` : `${tags.length} tag${tags.length === 1 ? '' : 's'}`;
     const key = JSON.stringify([tags.map(tag => tag.name), selected, query]);
@@ -8571,15 +8641,10 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   hint.id = `changes-hint-${task.id}`; text.setAttribute('aria-describedby', hint.id); failed.setAttribute('role', 'alert'); failed.hidden = true;
   const submitChanges = async () => {
     if (send.disabled) return;
-    let failure = ''; failed.hidden = true; text.readOnly = cancel.disabled = true; setBusy([task.id], true);
+    failed.hidden = true; text.readOnly = cancel.disabled = true; setBusy([task.id], true);
     try {
-      const result = await submit(true, async (): Promise<Result<Operations['request_changes']['result'] | null>> => {
-        const answer = await api.requestChanges({ ...target(task), run: done.run, message: text.value });
-        // Said here, beside the text. An unknown outcome needs the notice.
-        if (answer.ok || answer.error.code === 'unknown') return answer;
-        failure = answer.error.message; return { protocol: 1, ok: true, result: null };
-      });
-      if (result) { forget(); if (result.resumed) resumedAt.set(result.resumed, Date.now()); sent(result); }
+      const { result, failure } = await sendToSession(task, done.run, text.value);
+      if (result) { forget(); sent(result); }
       else if (failure) { failed.textContent = `Not sent: ${failure} The task stays in the archive, and your text is kept.`; failed.hidden = false; }
     } finally { text.readOnly = cancel.disabled = false; setBusy([task.id], false); settled(); }
   };
@@ -8773,18 +8838,32 @@ const lastWord = el('span'), lastMark = el('span'), lastLabel = el('span', undef
 judgeNowMark.setAttribute('aria-hidden', 'true'); lastMark.setAttribute('aria-hidden', 'true');
 judgeNowPart.append(judgeNowMark, judgeDoes, judgeTask, judgeCount); lastPart.append(lastWord, lastMark, lastLabel, lastTask, lastAge); $('judge-strip').append(judgeNowPart, lastPart);
 function drawJudgeStrip(): void {
-  put($('judge-strip'), { hidden: !judgeStripShown() }); if (!judgeStripShown()) return;
+  const shown = judgeStripShown(); put($('judge-strip'), { hidden: !shown });
+  if (shown !== alertsInStrip()) { const placed = alertsInStrip(); placeAlertBar(); if (placed !== alertsInStrip() && !alertBar.hidden) fitWindow(); }
+  if (!shown) return;
   const titleOf = (id: number, known = '') => compactTitle(active?.notes.find(note => note.id === id)?.text ?? known), named = (id: number, known?: string) => `#${id} ${titleOf(id, known)}`.trim();
   const { text, ink, task, count, reasons } = judgeStrip(judgeRows ?? [], outlooks?.values() ?? []), most = 10, lines = [...reasons].map(([id, why]) => `${named(id)}: ${why}`);
-  put(judgeNowPart.dataset, { ink }); put(judgeDoes, { textContent: judgeRows ? text : '' }); put(judgeTask, { textContent: task === undefined ? '' : titleOf(task) }); put(judgeCount, { textContent: count, hidden: !count });
+  put(judgeNowPart.dataset, { ink }); put(judgeDoes, { textContent: judgeRows ? text : '' }); put(judgeTask, { textContent: task === undefined ? '' : titleOf(task) }); put(judgeCount, { hidden: !count });
+  if (judgeCount.textContent !== count) { const [number, ...words] = count.split(' '); judgeCount.replaceChildren(number, el('span', ` ${words.join(' ')}`)); }
   put(judgeNowPart, { title: [...lines.length ? lines.slice(0, most) : ['No task waits for the judge'], ...lines.length > most ? [`And ${lines.length - most} more`] : [], 'Click for the Judge log'].join('\n') });
-  put(lastPart, { hidden: !lastTry }); if (!lastTry) return;
+  put(lastPart, { hidden: !lastTry }); if (!lastTry) { fitJudgeStrip(); return; }
   const { verdict, outcome, reason, failure, ended, title, gaveUp } = lastTry, outdated = outcome === 'outdated' || !!verdict && !!active?.verdicts?.[lastTry.task]?.outdated, at = ended!;
   const label = verdict ? verdictLabels[verdict] : gaveUp ? `Gave up after ${gaveUp} tries` : 'Not judged', last = outdated ? 'Last (outdated)' : 'Last';
   put(lastWord, { textContent: last }); put(lastMark, { className: `verdict ${verdict ?? 'failed'}${outdated ? ' outdated' : ''}` }); put(lastLabel, { textContent: label });
   put(lastTask, { textContent: titleOf(lastTry.task, title) }); put(lastAge, { textContent: ago(Date.now() - at) });
   put(lastPart, { title: [`${last}: ${label}`, named(lastTry.task, title), reason ?? failure ?? 'The task changed or its agent went on meanwhile.', outdated ? '' : judgeOutcome(lastTry), new Date(at).toLocaleString(), 'Click to show it in the Judge log'].filter(Boolean).join('\n') });
+  fitJudgeStrip();
 }
+/** Beside alerts, the last verdict gives way first, down to its icon: its title is cut, then its age, title, first word and label go. The title of what the judge does is cut next.
+ * A wide window cuts that before the label goes. Then the words of the count and of the alerts go, and the alerts that still do not fit. */
+function fitJudgeStrip(): void {
+  const strip = $('judge-strip'), steps = ['no-age', 'no-title', 'no-word', 'no-label', 'no-count', 'short', 'shorter', 'cut'], cut = (node: HTMLElement) => node.scrollWidth > node.clientWidth;
+  strip.classList.remove(...steps);
+  if (!alertsInStrip() || alertBar.hidden) return;
+  const full = [() => cut(lastTask) && lastTask.clientWidth < 40, () => cut(lastTask) && lastTask.clientWidth < 40, () => cut(judgeTask) || cut(strip), () => cut(judgeTask) && (innerWidth < 700 || judgeTask.clientWidth < 100) || cut(strip)];
+  for (const [at, step] of steps.entries()) if (full[at]?.() ?? cut(strip)) strip.classList.add(step);
+}
+window.addEventListener('resize', fitJudgeStrip);
 /** Reads what the judge does now, and the log again once it `ended` a judgement or the newest verdict in the list changed. */
 function updateJudgeStrip(ended = false): void {
   if (ended) triesStale = true;
@@ -8820,6 +8899,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
   type Row = { key: string; task: number; now?: JudgeNow; entry?: JudgeEntry };
   type Step = Omit<JudgeStep, 'step'> & { step: JudgeStep['step'] | 'stopped' | 'waiting' | 'answering' };
   const page = 100, opened = new Set<string>(), parts = new Set<string>(), details = new Map<number, { key: string; data?: JudgeDetails }>();
+  /** The tries whose details could not be read, as they were then: read again once they change, or when asked. */
+  const unread = new Map<number, string>();
   let entries: JudgeEntry[] | null = null, now: JudgeNow[] = [], limit = page, stale = true, loading = false, failed = false, signature = '', followed = '';
   /** What changes without a redraw: the clocks, and the text the model is writing. */
   let clocks: [HTMLElement, () => string][] = [], writing: HTMLElement | undefined;
@@ -8885,7 +8966,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
         return [own('brain'), live && live.answer === undefined ? 'Judge is thinking' : 'Judge thought', '', [quote]]; }
       case 'waiting': return [own('brain'), 'Waiting for the answer'];
       case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
-      case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', data?.answer ? [part(data.answer, 'judge-answer')] : line(why)];
+      case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', !data?.answer ? line(why) : why ? [...line(why), ...disclosures(row, [['Raw answer', () => [part(data.answer!)]]])] : [part(data.answer, 'judge-answer')]];
       case 'suggested': return [own('list-checks'), 'Judge suggested follow-ups', `${tasks.filter(({ ticked }) => ticked).length} of ${tasks.length} ticked`, tasks.map(({ title, ticked }) => el('p', `${ticked ? '☑' : '☐'} ${title}`))];
       case 'created': return [icon('add'), `Pinote created ${tasks.length === 1 ? 'a follow-up' : `${tasks.length} follow-ups`}`, 'as its task was done', tasks.map(({ id, title }) => { const line = el('p'), link = textButton(title, () => openCreated(id!)); link.className = 'task-link'; link.title = `Open task #${id}`; line.append(link); return line; })];
       case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
@@ -8913,7 +8994,10 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
   }
   function timeline(row: Row): HTMLElement {
     const box = el('div', undefined, 'judge-details'), { now: live, entry } = row, judging = live?.state === 'judging', id = live?.id ?? entry?.id, data = id === undefined ? undefined : details.get(id)?.data;
-    if (!judging && entry && !data) { box.append(el('p', 'Loading…', 'judge-note')); return box; }
+    if (!judging && id !== undefined && unread.has(id)) {
+      const line = el('p', 'The details could not be read.', 'judge-note'); line.append(textButton('Try again', () => { unread.delete(id); draw(); load(); })); box.append(line);
+    } else if (!judging && entry && !data) box.append(el('p', 'Loading…', 'judge-note'));
+    if (!judging && entry && !data) return box;
     // Between two tries, what happened since the last one follows its steps.
     const stopped = entry?.stopped ?? live!.stopped, known: Step[] = judging ? live.steps : [...data?.steps ?? [], ...live?.steps ?? []];
     // An alert can have woken the agent before this stop.
@@ -8947,7 +9031,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     text.title = title; if (live) { when.classList.toggle('judging', live.state === 'judging'); clocks.push([when, () => stage(live)]); } else when.title = new Date(entry!.ended ?? entry!.started).toLocaleString();
     const expand = button(open ? archiveIcons.hide : archiveIcons.details, open ? 'Hide details' : 'Show details', toggle); expand.setAttribute('aria-expanded', String(open)); expand.dataset.act = 'details';
     const show = button('preview', 'Open task', () => openById(row.task, at)); show.dataset.act = 'open';
-    heading.append(badge, ...tag === null ? [] : [tagBadge(tag)], el('span', `#${row.task}`, 'task-id'), text, when, show, expand);
+    heading.append(badge, el('span', `#${row.task}`, 'task-id'), text, ...tag === null ? [] : [tagBadge(tag)], when, show, expand);
     heading.addEventListener('click', event => { const selection = getSelection(); if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return; toggle(); });
     node.append(heading);
     const why = reason(row), outcome = live ? '' : judgeOutcome(entry!);
@@ -8963,7 +9047,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     const dayOf = (entry: JudgeEntry) => archiveDay(new Date(entry.ended ?? entry.started));
     for (const { entry } of past) days.set(dayOf(entry!), (days.get(dayOf(entry!)) ?? 0) + 1);
     const liveKey = ({ thought, answer, ...row }: JudgeNow) => [row, thought === undefined, answer === undefined];
-    const next = JSON.stringify([current.map(row => [liveKey(row.now!), row.entry, taskOf(row)]), shown.map(row => [row.entry, taskOf(row), judgeOutcome(row.entry!)]), [...days], [...opened], [...parts], [...details].map(([id, { key, data }]) => [id, key, !!data?.input]), entries === null, failed, search.value]);
+    const next = JSON.stringify([current.map(row => [liveKey(row.now!), row.entry, taskOf(row)]), shown.map(row => [row.entry, taskOf(row), judgeOutcome(row.entry!)]), [...days], [...opened], [...parts], [...details].map(([id, { key, data }]) => [id, key, !!data?.input]), [...unread], entries === null, failed, search.value]);
     if (next === signature) { for (const [node, text] of clocks) put(node, { textContent: text() }); return; }
     signature = next; clocks = []; writing = undefined;
     const held = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, focus = held && { row: held.closest<HTMLElement>('[data-key]')?.dataset.key, act: held.dataset.act, part: held.dataset.part, text: held.textContent };
@@ -8982,7 +9066,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     if (kept) list.scrollTop += kept.getBoundingClientRect().top - edge - offset!;
     if (focus) {
       const own = find(focus.row), same = focus.act ? own?.querySelector<HTMLElement>(`[data-act="${focus.act}"]`) : focus.part ? own?.querySelector<HTMLElement>(`[data-part="${CSS.escape(focus.part)}"]`) : [...own?.querySelectorAll<HTMLElement>('button, a') ?? []].find(node => node.textContent === focus.text);
-      (same ?? modal.panel).focus({ preventScroll: true });
+      (same ?? own?.querySelector<HTMLElement>('[data-act="details"]') ?? modal.panel).focus({ preventScroll: true });
     }
   }
   /** Opens a try where it is, among those of now or by day, and goes to it. */
@@ -8998,17 +9082,20 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
   const load = () => { if (!reading) void track(read()); };
   const read = async () => {
     reading = true;
+    const later = new Set<number>(); // Looked at again with the next update.
     try {
       for (;;) {
         const { now: current, past } = rows(), open = [...current, ...past].filter(row => opened.has(row.key)).flatMap(({ now: live, entry }) => {
           const id = live?.id ?? entry?.id, key = live?.state === 'judging' ? 'live' : JSON.stringify(entry), known = id === undefined ? undefined : details.get(id);
-          return id === undefined || known?.key === key ? [] : live?.state === 'judging' && !live.session ? [] : [{ id, key }];
+          return id === undefined || known?.key === key || unread.get(id) === key || later.has(id) ? [] : live?.state === 'judging' && !live.session ? [] : [{ id, key }];
         });
         if (!open.length) return;
         const [{ id, key }] = open, data = await call('judge_try', { try: id }, false, true);
-        if (!layers.includes(modal) || !data) return;
-        details.set(id, { key: key === 'live' && !data.input ? '' : key, data }); draw();
-        if (key === 'live' && !data.input) return; // Looked at again with the next update.
+        if (!layers.includes(modal)) return;
+        // One that fails, or has no input yet, does not keep the others from being read.
+        if (key === 'live' && !data?.input) later.add(id);
+        if (data) { unread.delete(id); details.set(id, { key: key === 'live' && !data.input ? '' : key, data }); } else if (key !== 'live') unread.set(id, key);
+        draw();
       }
     } finally { reading = false; }
   };
@@ -9417,10 +9504,16 @@ openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)
 document.addEventListener('keydown', e => {
   if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row, .chain-line')) { e.preventDefault(); e.stopPropagation(); }
 }, true);
+// Ctrl+Z takes back the last completion or archiving that still shows Undo. In a text field it is about the text, except in the new-task editor while that is empty. It hears the key first.
+document.addEventListener('keydown', e => {
+  if (closing || nativeMenuOpen || covered() || !undoable.size || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+  const field = (e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]');
+  if (field && !(composer.contains(field) && blankDraft(composerEditor.value) && !composerEditor.imagesPending)) return;
+  e.preventDefault(); e.stopPropagation(); [...undoable.values()].pop()!.undo();
+}, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
   if (!nativeMenuOpen && !covered() && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (bulkBar.hidden) void openFind(); return; }
-  // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   // F6 goes round the page, what is in use below a task above the list, and the editor.
   if (!nativeMenuOpen && layers.length && composing() && e.key === 'F6' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault(); const at = document.activeElement, { panel, focused } = layers.at(-1)!, below = !covered();
@@ -9434,8 +9527,6 @@ document.addEventListener('keydown', e => {
     for (let turn = 1; turn < places.length; turn++) { const next = places[(from + turn * step) % places.length][1](); if (next) { next.focus({ preventScroll: true }); break; } }
     return;
   }
-  if (!nativeMenuOpen && !covered() && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
-    && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
   if (!nativeMenuOpen && ['archive', 'judge-log'].includes(layers.at(-1)?.kind ?? '') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
     e.preventDefault(); const search = layers.at(-1)!.panel.querySelector<HTMLInputElement>('input[type="search"]'); search?.focus(); search?.select(); return;
   }

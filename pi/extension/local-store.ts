@@ -89,6 +89,8 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
  * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. `sent`: what its session took. `runs`: when its agent worked, from start to end. */
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
+/** Where an answer to a "Needs you" of the judge goes: the run it is about, and its session as for FinishedTask. `sent`: an answer waits for that session. */
+export type OpenQuestion = { run: string; session: FinishedTask['session']; sent?: true };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
 export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks: always, since the judge suggests them to the user. */ asks?: true; /** Follow-up tasks the judge suggested, as it ticked them, or those created from them. */ tasks?: { title: string; id?: number; ticked?: true }[]; /** Its session is compacted first, for this reason. */ compacts?: string;
@@ -121,6 +123,8 @@ const COMPACT = 'compact', COMPACTS = /^compact(?:-([^:]+))?:/;
 const plainContent = (content: unknown) => String(content).replace(COMPACTS, '').split(':')[0];
 /** Follows the content once the desktop weighed the session's prompt cache before it sent the reason. One that does not know this never did. */
 const WEIGHED = ':weighed';
+/** Begins the start time saved with an answer. Without it, a Pi from before 0.167.0 would take the answer for changes to a completed task. */
+const ANSWER = 'answer:';
 /** One process compacting the session for one send-back. */
 export type CompactClaim = { run: string; token: string };
 const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: CompactClaim) => sent !== null && taken === null && COMPACTS.exec(String(content))?.[1] === token;
@@ -454,17 +458,32 @@ export class LocalStore {
     const other = live.find(row => row.open === 1 && row.task_id !== task), session = String(saved);
     return other ? { state: 'busy', session, other: Number(other.task_id) } : { state: live.length ? 'open' : existsSync(file) ? 'closed' : 'gone', session };
   }
-  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. Without a time, it is still in progress as Agent complete. */
-  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at?: number } | undefined {
+  /** The session an open "Needs you" is about. Once a new one was started in place of one that is gone, nothing waits, but the user did answer. */
+  private static question(db: DatabaseSync, row: Record<string, unknown>, waiting: { task: number }[]) {
+    const free = LocalStore.freeSession(db, Number(row.task_id), String(row.file));
+    return { ...free, ...((waiting.some(({ task }) => task === row.task_id) || free.state === 'gone' && !!row.answered) && { sent: true as const }) };
+  }
+  /** What the judge left to the user and can be answered, of these tasks. */
+  static questions(database: string, tasks: number[]): Map<number, OpenQuestion> {
+    try { return new Map(LocalStore.judged(database, db => {
+      const rows = db.prepare(openVerdict(db) + " AND v.verdict='needs_user' AND v.task_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(tasks)), waiting = rows.length ? LocalStore.waitingChanges(database) : [];
+      return rows.map((row): [number, OpenQuestion] => { const { state, sent } = LocalStore.question(db, row, waiting); return [Number(row.task_id), { run: String(row.run), session: state, ...(sent && { sent }) }]; });
+    }, 'verdict_acts')); }
+    catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
+  }
+  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. Without a time, it is still in progress: as Agent complete, or with a `question`, why the judge left it to the user. */
+  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at?: number; question?: string; sent?: true } | undefined {
     return LocalStore.judged(database, db => {
+      const asked = db.prepare(openVerdict(db) + " AND v.run=? AND v.task_id=? AND v.verdict='needs_user'").get(run, task);
+      if (asked) return { ...LocalStore.question(db, asked, LocalStore.waitingChanges(database)), file: String(asked.file), question: String(asked.reason) };
       const row = db.prepare('SELECT r.file,a.done FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=?)').get(run, task) ??
         db.prepare(openVerdict(db) + ' AND v.run=? AND v.task_id=?').all(run, task).find(row => row.complete && !row.answered);
       return row && { ...LocalStore.freeSession(db, task, String(row.file)), file: String(row.file), ...(row.done !== undefined && { at: Number(row.done) }) };
     }, 'verdict_acts');
   }
-  /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task.
+  /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task. `answer`: to what the judge left to the user.
    * Without a file, a new session gets the text another way. The result takes it all back, for a session that could not be opened. */
-  static requestChanges(database: string, task: number, file: string | undefined, text: string, started: string): () => void {
+  static requestChanges(database: string, task: number, file: string | undefined, text: string, started: string, answer = false): () => void {
     const store = LocalStore.open(database, true)!, at = Date.now();
     let earlier: number | undefined;
     const undo = () => {
@@ -480,7 +499,7 @@ export class LocalStore {
     try {
       store.write(() => {
         earlier = store.db.prepare('SELECT sent FROM task_input WHERE task_id=?').get(task)?.sent as number | undefined;
-        if (file !== undefined) store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, file, text, started);
+        if (file !== undefined) store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, file, text, (answer ? ANSWER : '') + started);
         // A message of the user, so the judge may send the agent back as often as before.
         store.db.prepare('INSERT INTO task_input VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET sent=excluded.sent').run(task, at, at);
       });
@@ -488,19 +507,22 @@ export class LocalStore {
     return undo;
   }
   /** Texts left and not taken, of tasks still in progress since they were reopened for them. */
-  private static waitingChanges(database: string): { task: number; file: string; text: string }[] {
+  private static waitingChanges(database: string): { task: number; file: string; text: string; answer: boolean }[] {
     const rows = LocalStore.judged(database, db => db.prepare('SELECT * FROM requested_changes WHERE taken IS NULL ORDER BY started').all(), 'requested_changes');
     if (!rows?.length) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
       const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL AND ${LAST_START}=?`);
-      return rows.filter(row => open.get(row.task_id!, row.started!)).map(row => ({ task: Number(row.task_id), file: String(row.file), text: String(row.text) }));
+      return rows.flatMap(row => {
+        const saved = String(row.started), answer = saved.startsWith(ANSWER);
+        return open.get(row.task_id!, answer ? saved.slice(ANSWER.length) : saved) ? [{ task: Number(row.task_id), file: String(row.file), text: String(row.text), answer }] : [];
+      });
     } finally { notes.close(); }
   }
   /** Text the user left for this session, with the task it is about: the one it has, if any. */
-  static requestedChanges(database: string, file: string, selected?: number): { task: number; text: string } | undefined {
+  static requestedChanges(database: string, file: string, selected?: number): { task: number; text: string; answer?: true } | undefined {
     const found = LocalStore.waitingChanges(database).find(row => row.file === file && (selected === undefined || row.task === selected));
-    return found && { task: found.task, text: found.text };
+    return found && { task: found.task, text: found.text, ...(found.answer && { answer: true }) };
   }
   /** Marks that text as taken, once; `undo` when it could not be told. */
   static takeChanges(database: string, task: number, file: string, undo = false): boolean {

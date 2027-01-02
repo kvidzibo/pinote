@@ -17,7 +17,7 @@ import { judgeDetails, judgeLog } from './judge-log.ts';
 import { summarize } from './task-summary.ts';
 import { ModelError } from './ask-model.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
-import { changesMessage } from '../../pi/extension/changes-message.ts';
+import { answerMessage, changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;
@@ -217,28 +217,30 @@ async function startChained(store: Store, p: Record<string, any>) {
   }
 }
 
-/** Reopens a task the judge completed, or goes on with one that is Agent complete, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
+/** Reopens a task the judge completed, or goes on with one that is Agent complete or left to the user with a question, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
  * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
   const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
   if (found.at !== undefined && !((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
-  const { state, session, file } = found, prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
+  const { state, session, file, question } = found, answers = question !== undefined, text = p.message.replace(/\r\n?/g, '\n');
+  const prompt = answers ? answerMessage(p.id, text, question) : changesMessage(p.id, text); // Only for a new session.
+  if (found.sent) throw new NoteError('Your earlier answer still waits for its Pi session.');
   if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
   if (state !== 'open') {
     if (!folder) throw new NoteError('Its tag has no folder.');
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
   }
-  if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
+  if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError(`Its Pi session is gone, and a new one takes at most ${answers ? '2,700' : '3,800'} characters without control characters.`);
   const uncertain = (error: unknown) => error instanceof BridgeError && error.code === 'unknown';
   let undo: (() => void) | undefined;
   await store.reopen(id, p.revision, found.at === undefined ? 'in_progress' : 'done', async note => {
-    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
+    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id), answers);
     const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
   }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
-  return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
+  return { changed: true, id: p.id, session: state, ...(answers && { answer: true }), ...(state === 'closed' && { resumed: session }) };
 }
 
 /** Accepts a task and has the Pi sessions that hold it close. They look for that once the task is done, so they are asked first. */
@@ -276,10 +278,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps } = await model.snapshot(p.view);
+    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, questions, followUps } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, questions, followUps, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }

@@ -189,6 +189,22 @@ try {
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
+    // The user answers there. The text goes to the session, which is open, or says why it cannot.
+    const openIn = task => until(async()=>{ LocalStore.openTask(database,one,file,task); return true; },'The session is recorded');
+    const asked = page.locator('.review-page'), bar = name => asked.getByRole('button',{name,exact:true}), box = asked.getByRole('textbox',{name:'Answer',exact:true}), hint = text => asked.locator('.review-reply [role=status]',{hasText:text});
+    await openIn(judged.id); await openIn(undefined); await bar('Resume session').waitFor(); assert.ok(await bar('Answer').evaluate(button=>button.matches('.primary'))); await bar('Complete').waitFor(); await bar('Launch options').waitFor(); await shot('answer-closed');
+    await bar('Answer').click(); await box.fill('Take blue'); await hint('Resumes its Pi session in Kitty and sends this').waitFor(); await bar('Cancel').click(); assert.ok(await bar('Answer').evaluate(button=>button===document.activeElement));
+    await openIn(other.id); await bar('Answer').click(); await hint('works on another task now').waitFor(); assert.equal(await box.inputValue(),'Take blue','The draft is kept'); assert.ok(await bar('Send answer').isDisabled());
+    await openIn(judged.id); await hint('Sends this to its Pi session · Ctrl+Enter sends').waitFor();
+    // Another agent's edit that the page does not know yet.
+    await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('request-changes'); ipcMain.removeHandler('request-changes'); ipcMain.handle('request-changes',(event,request)=>{ ipcMain.removeHandler('request-changes'); ipcMain.handle('request-changes',real); return real(event,{...request,revision:'2026-01-01T00:00:00+00:00'}); }); });
+    await box.press('Control+Enter'); await asked.getByText('Not sent: This task changed elsewhere. Refresh before trying again. Your text is kept.',{exact:true}).waitFor(); await shot('answer-failed');
+    await box.press('Control+Enter'); await asked.waitFor({state:'detached'});
+    assert.deepEqual(LocalStore.requestedChanges(database,file,judged.id),{task:judged.id,text:'Take blue',answer:true});
+    await selectTaskAction(page,judged.id,'Open task'); await line.filter({hasText:'Your answer waits until its Pi session takes it'}).waitFor(); assert.equal(await bar('Answer').count(),0,'Not twice'); await shot('answer-sent');
+    await until(async()=>LocalStore.takeChanges(database,judged.id,file),'The session takes it'); await openIn(undefined);
+    // The runs below ended before the answer.
+    { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.exec('DELETE FROM task_input'); db.close(); }
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await icon.waitFor();
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await planned.waitFor(); await mark('work','its agent works on it').waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
@@ -235,6 +251,8 @@ try {
     await until(async()=>note('agent','get',String(judged.id)).state==='done','Accepted again'); await page.waitForTimeout(500); assert.equal(await created.count(),1); await shot('judge-follow-up-created');
     assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click(); await page.getByRole('tab',{name:'Multi-select',exact:true}).click();
+    await page.getByRole('checkbox',{name:'Show Complete in selection toolbar',exact:true}).check(); await settingsSaved(page,'Actions'); await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
     // The ring of such a task accepts it too, and closes its Pi only if that is chosen.
     for (const closesPi of [true,false]) {
       if (!closesPi) {
@@ -251,6 +269,10 @@ try {
       if (closesPi) { const store = new Store(database); store.suggest(BigInt(id),run,[{title:'From the ring',text:'It was ticked.',important:true}]); store.close(); }
       await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
       await row.locator('.task-status[data-status=review]').waitFor();
+      // Completing it with others says what else that does, which cannot be undone.
+      await row.locator('.task-title').click({modifiers:['Control']}); await page.getByRole('button',{name:/^Complete selected/}).click(); const several = page.getByRole('dialog',{name:'Complete 1 selected task?',exact:true}); await several.waitFor();
+      assert.equal(await several.locator('p').evaluateAll(lines=>lines.filter(line=>!line.hidden).map(line=>line.textContent).join(' ')),`They move to the archive, where you can duplicate them.${closesPi ? ' This also creates 1 follow-up task and closes 1 Pi session.' : ''}`); await shot(`complete-several-${closesPi}`);
+      await several.getByRole('button',{name:'Cancel',exact:true}).click(); await page.keyboard.press('Escape'); await page.locator('.bulk-bar').waitFor({state:'hidden'});
       const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done${closesPi ? ' + 1 task' : ''}; right-click reset`,exact:true}); await ring.click();
       await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it'); assert.equal(call('snapshot',{view:'active'}).notes.filter(({text})=>text===`From the ring\n\nIt was ticked.\n\nFollow-up of #${id}: Accept me`).length,closesPi ? 1 : 0);
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
@@ -348,7 +370,7 @@ try {
     if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
     // The user gives it to the task's own agent instead.
     await writeFile(kittyLog,'');
-    await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+    await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await page.locator('.review-page .verdict-line.alerted',{hasText:'Build failed. The alert session needs your answer: Keep which side?'}).waitFor(); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('[data-status=wait]')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
     openTask(2147483647);

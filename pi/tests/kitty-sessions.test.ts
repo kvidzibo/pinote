@@ -228,6 +228,12 @@ test('changes to a completed task go to its session, which selects it again when
   for (let i = 0; i < 20 && !messages(); i++) await look();
   assert.equal(client.selection().selectedId, task.id); assert.equal(messages(), 1); assert.match(client.userMessages[0][0] as string, /needs changes.*\n\nKeep the old order\.$/s);
   assert.equal(LocalStore.changesWait(database, task.id), false);
+  // An answer to what the judge left to the user has words of its own.
+  const id = await run(), notes = notesVersion(database); notes.read(); const { started } = notes.ownTasks()[0]; notes.close();
+  LocalStore.recordVerdict(database, task.id, id, { verdict: 'needs_user', reason: 'Which?', model: null, thinking: null, usd: null, commits: {} }, '');
+  const { file, question } = LocalStore.finishedSession(database, task.id, id)!; assert.equal(question, 'Which?'); LocalStore.requestChanges(database, task.id, file, 'The old one.', started, true);
+  for (let i = 0; i < 20 && messages() < 2; i++) await look();
+  assert.equal(client.userMessages[1][0], `My answer about task #${task.id}, so you can go on:\n\nThe old one.`);
 });
 
 test('accepting a task in the desktop closes its idle Pi, if asked, but never one in use', async t => {

@@ -78,6 +78,15 @@ try {
   assert.deepEqual(await Promise.all([plain,works].map(id=>line(id).count())),[0,0]);
   const [tall,low] = await Promise.all([failed,works].map(async id=>(await row(id).boundingBox()).height)); assert.ok(tall-low>=5 && tall-low<=10,`The row grows by ${tall-low}px`);
   assert.ok(await line(asks).evaluate(node=>node.scrollWidth>node.clientWidth && getComputedStyle(node).textOverflow==='ellipsis'),'A long reason is cut');
+  // Its page says the same, until the PR is merged.
+  const verdict = page.locator('.review-page .verdict-line'); await row(done).locator('.task-title').click(); await verdict.waitFor();
+  assert.equal(await verdict.textContent(),'Judge: Finished. Waits until you merge #89. It does what the task asks for.'); await shot('page-waits');
+  // The alert of the other task stands in the judge's line, above the page too.
+  const strip = page.locator('#judge-strip'), alerts = strip.locator('.alert-bar'); await alerts.getByText('1 alert',{exact:true}).waitFor();
+  for (const size of [[420,860],[560,380],[880,860]]) { await resize(...size); assert.ok(await strip.evaluate(node=>node.scrollWidth<=node.clientWidth && !node.querySelector('.alert-parts [inert]')),`The line fits at ${size}`); await shot('strip-'+size[0]); }
+  await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('pr-states'), set = handler => { ipcMain.removeHandler('pr-states'); ipcMain.handle('pr-states',handler); }; globalThis.unmerge = () => set(real);
+    set(async(...args)=>(await real(...args)).map(({states,...rest})=>({...rest,states:Object.fromEntries(Object.entries(states).map(([url,state])=>[url,url.endsWith('/89') ? 'merged' : state]))}))); });
+  await until(async()=>!(await verdict.textContent()).includes('Waits until you merge'),'The line changes with the PR'); await app.evaluate(()=>globalThis.unmerge()); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   // An agent that goes on takes the line away.
   run(asks,null,'again'); await line(asks).waitFor({state:'detached',timeout:20_000}); await aligned('.task-title',5);
   // Settings has it for In progress only. Off, the rows keep one height.

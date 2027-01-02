@@ -10,7 +10,7 @@ import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest }
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { SuggestedTask } from '../../backend/src/store.ts';
-import type { ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
+import type { ChildUsage, FinishedTask, JudgeStep, OpenQuestion, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
 import type { TaskStatus } from './task-status.ts';
@@ -27,7 +27,7 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerdict };
+export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, OpenQuestion, TaskRun, TaskVerdict };
 /** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
 export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
   id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
@@ -50,7 +50,7 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** The judge's "Needs you" that can be answered. */ questions?: Record<number, OpenQuestion>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
@@ -128,8 +128,8 @@ export type Operations = {
   judge_check: { params: { id: number; run: string; checked: boolean }; result: Mutation };
   /** Whether a follow-up the judge suggested is created with the completion of its task. */
   judge_tick: { params: { id: number; run: string; suggestion: number; ticked: boolean }; result: Mutation };
-  /** Reopens such a task with the user's text for its Pi session. Only the main process sends it. */
-  request_changes: { params: ChangesRequest & LaunchOptions & { command: string[]; piLaunch?: boolean; tabTitle?: string }; result: Mutation & { id: number; session: 'open' | 'closed' | 'gone'; /** The session opened again. */ resumed?: string } };
+  /** Reopens such a task with the user's text for its Pi session, or answers what the judge left to them. Only the main process sends it. */
+  request_changes: { params: ChangesRequest & LaunchOptions & { command: string[]; piLaunch?: boolean; tabTitle?: string }; result: Mutation & { id: number; session: 'open' | 'closed' | 'gone'; answer?: true; /** The session opened again. */ resumed?: string } };
   summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };

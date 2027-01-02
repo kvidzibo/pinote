@@ -160,15 +160,15 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
-test('changes to a task the judge completed resume its closed session, or start one with them', async () => {
+test('changes to a task the judge completed, and answers, resume its closed session, or start one with them', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   const id = add('Judged'), session = 'a1234567-89ab-4cde-8fab-0123456789ab', file = join(root, 'session.jsonl');
   store(s => { s.create_tag('work', { folder: root }); s.set_tag_with_revision(id, 'work', { expected_updated_at: s.get(id).updated_at }); });
-  const change = async (run: string) => {
-    store(s => { s.transition(id, 'start'); });
+  const change = async (run: string, asks = false) => {
+    if (store(s => s.get(id)).state !== 'in_progress') store(s => { s.transition(id, 'start'); });
     LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: Date.now(), finished: Date.now(), usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
-    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'x');
-    assert.ok(LocalStore.finish(paths.database, Number(id), run, 'x', [], () => store(s => s.transition(id, 'done'))));
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: asks ? 'needs_user' : 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'x');
+    if (!asks) assert.ok(LocalStore.finish(paths.database, Number(id), run, 'x', [], () => store(s => s.transition(id, 'done'))));
     const { result } = await respond({ protocol: 1, operation: 'request_changes', params: { id: Number(id), revision: store(s => s.get(id)).updated_at, run, message: 'Fix it', command: ['pi'], launchModel: 'x/large', piLaunch: true } }, paths);
     const args = tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1);
     return { result, command: args.slice(args.indexOf('/bin/sh') + 4), launch: JSON.parse(args.find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)) };
@@ -182,6 +182,10 @@ test('changes to a task the judge completed resume its closed session, or start 
   const fresh = await change('two'); assert.equal(fresh.result.session, 'gone');
   assert.deepEqual({ ...fresh.launch, startCommand: undefined }, { ...target(), startCommand: undefined, ownStartCommand: true }); assert.match(fresh.launch.startCommand.prompt, /needs changes.*\n\nFix it$/s);
   assert.ok(fresh.command.includes(':x/large'), fresh.command.join(' '));
+  const replaced = await change('three', true); assert.deepEqual(replaced.result, { changed: true, id: Number(id), session: 'gone', answer: true });
+  assert.match(replaced.launch.startCommand.prompt, /is gone\. Judge left this to me: x\n\nMy answer .*\n\nFix it$/s);
+  writeFileSync(file, ''); const answered = await change('four', true); assert.deepEqual(answered.result, { changed: true, id: Number(id), session: 'closed', answer: true, resumed: session });
+  assert.deepEqual(answered.launch, { ...target(), resume: session }); assert.deepEqual(LocalStore.requestedChanges(paths.database, file), { task: Number(id), text: 'Fix it', answer: true });
 });
 test('Resume hands the task to its session', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';

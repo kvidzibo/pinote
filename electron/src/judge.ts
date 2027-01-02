@@ -365,7 +365,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       for (const { task: id, run, at } of stops) {
         const own = settings(), note = open.get(id), tried = tries.get(run);
         if (!own || !note || !wanted(note) || Date.parse(note.started) > at) continue; // That stop was before it was started again.
-        const linked = prs(note), found = ready(id, linked, at);
+        const linked = prs(note), found = LocalStore.lastStop(database, id)?.touched && LocalStore.changesWait(database, id) ? 'its agent to take the text you sent' : ready(id, linked, at);
         if (typeof found === 'string') {
           // No check of a closed one is planned, but it may be open again.
           if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < at)) recheck(id);

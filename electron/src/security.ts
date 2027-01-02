@@ -464,6 +464,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         Array.isArray(done.prs) && done.prs.every(mergedPR) && Array.isArray(done.sent) && done.sent.every(sent => exact(sent, ['at','reason']) && count(sent.at) && str(sent.reason, 1000)) &&
         ['open','busy','closed','gone'].includes(String(done.session)) &&
         [done.followUps, done.next].every(tasks => list(tasks, outcomeTask))))) return false;
+    if (result.questions !== undefined && (!record(result.questions) || !Object.entries(result.questions).every(([key, asked]) => id(Number(key)) && String(Number(key)) === key &&
+      shaped(asked, { run: v => str(v, 128), session: v => ['open','busy','closed','gone'].includes(String(v)), sent: maybe(v => v === true) })))) return false;
     if (result.followUps !== undefined && (!record(result.followUps) || !Object.entries(result.followUps).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, outcomeTask)))) return false;
     if (result.suggested !== undefined && (!record(result.suggested) || !Object.entries(result.suggested).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, task =>
       shaped(task, { id, title: v => str(v), text: v => typeof v === 'string', important: v => typeof v === 'boolean', ticked: v => typeof v === 'boolean', linked: maybe(v => v === true) }))))) return false;
@@ -477,7 +479,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'judge_merge') return result.changed ? result.merged === true && (result.commit === undefined || str(result.commit, 64)) : str(result.refused ?? result.waits);
   if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) && (result.created === undefined || list(result.created, id)) &&
     (result.next === undefined || Array.isArray(result.next) && result.next.every(task => exact(task, ['id','created_at']) && id(task.id) && str(task.created_at, 128)));
-  if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
+  if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.answer === undefined || result.answer === true) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   // The editor needs the event to keep its own field edit from showing as unread.

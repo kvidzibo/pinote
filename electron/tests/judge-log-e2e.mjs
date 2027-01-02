@@ -90,6 +90,13 @@ try {
   const search = log.getByRole('searchbox',{name:'Find in judge log',exact:true});
   await search.fill('choose a lib'); assert.deepEqual(await groups(),['Yesterday · 1']); await search.fill('');
   await log.getByLabel('Verdict',{exact:true}).selectOption('finished'); assert.deepEqual(await groups(),['Today · 1']); await log.getByLabel('Verdict',{exact:true}).selectOption('');
+  // One whose details cannot be read says so, until it is tried again. Those opened after it are read.
+  await page.keyboard.press('Escape'); await log.waitFor({state:'detached'});
+  await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); let broken; globalThis.repair = () => { ipcMain.removeHandler('backend'); ipcMain.handle('backend',real); }; ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',(event,op,params)=>op==='judge_try' && params.try===(broken ??= params.try) ? {protocol:1,ok:false,error:{code:'invalid',message:'Injected failure'}} : real(event,op,params)); });
+  await does.click(); const unread = row('Retry failed').first(); await unread.getByRole('button',{name:'Show details',exact:true}).click(); await unread.getByText('The details could not be read.').waitFor();
+  await open(row('Retry failed').nth(1)); assert.equal(await unread.getByText('Agent stopped').count(),0); await shot('judge-log-unread');
+  await app.evaluate(()=>globalThis.repair()); await unread.getByRole('button',{name:'Try again',exact:true}).click(); await unread.getByText('Judge answered: Finished').waitFor(); assert.equal(await unread.getByRole('button',{name:'Try again',exact:true}).count(),0);
   // One that goes on now opens by itself, first without a thought, then as the model writes.
   await writeFile(join(root,live+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The bar is in the list.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(now-1000+i).toISOString(),message})).join('\n')+'\n');
   stop('live',live,Date.now()); const going = row('Show upload'); await going.getByText('Waiting for the answer').waitFor();
@@ -134,7 +141,7 @@ try {
   LocalStore.saveTry(database,{run:'second',task:retry,stopped:now-6*minute-5000,started:at,ended:at+1,model:null,thinking:null,usd:null,session:null,verdict:null,reason:null,failure:'No answer.',steps:[{at,step:'failed',why:'No answer.'},{at,step:'gave_up',count:3}]}); LocalStore.outdateVerdict(database,'second');
   await says(last,/^Last Gave up after 3 tries$/); await last.click(); await row('Retry failed').first().getByText('Pinote gave up').waitFor();
   // Off, only that is saved.
-  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:'Show judge status',exact:true});
+  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:/^Show judge status/});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,860)); await page.waitForFunction(()=>innerWidth===880);
   await log.getByRole('button',{name:'Choose the judge model…',exact:true}).click(); await toggle.waitFor(); await until(()=>toggle.isEnabled(),'The settings load'); await shot('judge-strip-setting');
   await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor({state:'hidden'}); await until(async()=>(await saved()).judgeStatusHidden===true,'Off is saved');
