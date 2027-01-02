@@ -97,18 +97,19 @@ export function kittySession(t: TestContext) {
         getEditorText: () => editor.text,
         setEditorText: (text: string) => { editor.text = text; editor.writes.push(text); } } };
     const cards = () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data);
+    const waits: number[] = [];
     const discover = async (reason: 'startup' | 'reload') => {
       const before = cards().length, sentBefore = sent.length;
       // Hold only the startup timer. A mocked session timer would outlive the mock, and clearing it later breaks a test's own mock clock.
       const startup: (() => void)[] = [], schedule = globalThis.setTimeout;
       const held = t.mock.method(globalThis, 'setTimeout', ((run: () => void, ms?: number, ...args: []) => {
-        if (ms !== 1000) return schedule(run, ms, ...args);
-        startup.push(run);
+        if (ms !== 250 && ms !== 1000) return schedule(run, ms, ...args);
+        startup.push(run); waits.push(ms);
         return { unref() { return this; } };
       }) as typeof setTimeout);
       try {
         await handlers.get('resources_discover')!({ reason }, ctx);
-        assert.equal(cards().length, before, 'The task waits one second for late startup output');
+        assert.equal(cards().length, before, 'The task waits for late startup output');
         assert.equal(sent.length, sentBefore, 'Launch messages wait for the card');
         entries.push({ type: 'custom', customType: 'other-startup' });
         if (startupTurn && reason === 'startup') {
@@ -123,7 +124,7 @@ export function kittySession(t: TestContext) {
       const input = createEditor({ terminal: { rows: 40, columns: 120 }, requestRender() {} }, { borderColor: (text: string) => text, selectList: {} }, getKeybindings());
       for (const key of text) input.handleInput(key);
     };
-    const client = { type, compactions, handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
+    const client = { type, compactions, handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover, waits,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

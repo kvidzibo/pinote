@@ -158,8 +158,9 @@ or stale revision selects nothing; a resumed session that still has the task sel
 keeps it and gets the draft. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 
-Pinote waits one second before showing a launched or `/new`-carried task in
-the transcript to let other extensions print startup messages. Autostart
+Pinote waits 250 ms before showing a launched or `/new`-carried task in the
+transcript to let other extensions print startup messages, and a second if a
+personal template follows, as other extensions may shadow it. Autostart
 follows the task. Up to eight stored images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
@@ -442,7 +443,9 @@ Tool results and context can reach your configured model: do not put secrets
 in tasks.
 
 External edits refresh the footer and open menus within about a second. New
-watcher results or settings alone refresh them without running `note`. If the
+watcher results or settings alone refresh them without running `note`, and
+agent reads reuse `note` output up to 10 seconds old while the task database is
+unchanged. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
 · retrying…** and reads retry after 1 second, doubling up to 30 seconds. Failed
 reads report unavailable context before every run, selected or not; they never
