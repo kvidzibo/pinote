@@ -64,9 +64,9 @@ try {
   await pane().getByRole('button',{name:'New status',exact:true}).click();
   await page.keyboard.type('Checks'); await line('Checks').getByRole('textbox',{name:'Text',exact:true}).fill('{name}: {cause}');
   await pane().getByRole('alert').filter({hasText:'The text takes only {name}, {reason} and {time}.'}).waitFor();
-  await page.waitForTimeout(900); assert.equal((await load()).statuses?.length,6,'A wrong text is not saved, only the icon that was taken over'); await shot('wrong');
+  await page.waitForTimeout(900); assert.equal((await load()).statuses?.length,7,'A wrong text is not saved, only the icon that was taken over'); await shot('wrong');
   await line('Checks').getByRole('textbox',{name:'Text',exact:true}).fill('{name}: {reason} · {time}');
-  await line('Checks').getByRole('combobox').selectOption('green');
+  await line('Checks').getByRole('combobox',{name:'Colour',exact:true}).selectOption('green');
   await line('Checks').getByRole('button',{name:'Change icon: Checks',exact:true}).click();
   await app.evaluate(({dialog},own)=>{ dialog.showOpenDialog=async()=>({canceled:false,filePaths:[own]}); },own); await page.getByRole('button',{name:'Use an SVG or PNG file…',exact:true}).click();
   await line('Waiting').getByRole('button',{name:'Move CI running to another status',exact:true}).click();
@@ -77,7 +77,7 @@ try {
   await shows(built.id,'Checks: CI · 12m',file64,'green'); await badge(stopped.id).waitFor({state:'detached'}); await shot('row');
   assert.match(await badge(built.id).getAttribute('title'),/^Checks for 12m: the checks of its PRs run/);
   await closeApp(app); app = undefined;
-  assert.deepEqual((await load()).statuses.map(({name,hidden,on})=>[name,!!hidden,on.includes('ci')]),[['Your turn',true,false],['Review',false,false],['Judging',false,false],['Judge · waiting',false,false],['Waiting',false,false],['Checks',false,true],['Working',false,false]]);
+  assert.deepEqual((await load()).statuses.map(({name,hidden,on})=>[name,!!hidden,on.includes('ci')]),[['Your turn',true,false],['Needs you',false,false],['Review',false,false],['Judging',false,false],['Judge · waiting',false,false],['Waiting',false,false],['Checks',false,true],['Working',false,false]]);
 
   await launch(); await shows(built.id,'Checks: CI · 12m',file64,'green');
   assert.equal((await readdir(join(stateDir,'action-icons'))).length,1,'The start keeps the icon file of a status');
@@ -90,7 +90,7 @@ try {
   await asks.getByRole('button',{name:'Delete status',exact:true}).click(); await line('Checks').waitFor({state:'detached'}); await leave();
   await shows(built.id,'Working · 12m','lucide-orbit','blue'); await page.locator(`.task-row[data-id="${stopped.id}"]`).waitFor();
   // Long words are cut off, before the controls beside them are.
-  await openStatus(); const turn = line('W'.repeat(64)); await line('Your turn').getByRole('checkbox').check(); await line('Your turn').getByRole('textbox',{name:'Text',exact:true}).fill('{name} {name}'); await line('Your turn').getByRole('textbox',{name:'Name',exact:true}).fill('W'.repeat(64)); await turn.waitFor(); await leave();
+  await openStatus(); const turn = line('W'.repeat(64)); await line('Your turn').getByRole('checkbox').check(); await line('Your turn').getByRole('combobox',{name:'Click',exact:true}).selectOption({label:'Task page'}); await pane().getByText('Agent stopped → Your turn · a click opens the task page',{exact:true}).waitFor(); await line('Your turn').getByRole('textbox',{name:'Text',exact:true}).fill('{name} {name}'); await line('Your turn').getByRole('textbox',{name:'Name',exact:true}).fill('W'.repeat(64)); await turn.waitFor(); await leave();
   const resize = async width => { await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setContentSize(width,760),width); await until(()=>page.evaluate(width=>innerWidth===width,width),`The window is ${width} wide`); };
   const fits = locator => locator.evaluate(node=>node.scrollWidth<=node.clientWidth && [...node.querySelectorAll('button')].every(button=>!button.getClientRects().length || button.getBoundingClientRect().right<=innerWidth));
   await badge(stopped.id).waitFor();
@@ -98,12 +98,18 @@ try {
     await resize(width); await until(()=>fits(page.locator(`.task-row[data-id="${stopped.id}"] .task-content`)),'The row keeps its buttons'); await page.locator(`.task-row[data-id="${stopped.id}"] .task-title`).click();
     await page.locator('.review-page .task-status').waitFor(); await until(()=>fits(page.locator('.review-page .controls')),'The task page keeps its buttons'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   }
+  // Where a click goes is kept too. The judge has no session to go to here.
+  await closeApp(app); app = undefined; assert.deepEqual((await load()).statuses.map(({click})=>click??''),['page','','','','','','']);
+  await launch(); assert.match(await badge(stopped.id).getAttribute('title'),/\nClick: opens the task page$/); assert.equal(await badge(stopped.id).getAttribute('aria-haspopup'),'dialog');
+  await badge(stopped.id).click(); await page.locator('.review-page .task-status').waitFor(); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   // Restoring the defaults asks first, and saves nothing.
   await openStatus(); await pane().getByRole('button',{name:'Restore default statuses…',exact:true}).click();
   await page.getByRole('button',{name:'Reset statuses',exact:true}).click(); await settingsSaved(page,'Actions');
-  await resize(420); await shot('narrow');
-  assert.deepEqual(await pane().evaluate(pane=>[pane,...pane.querySelectorAll('[role=tabpanel], .section-tabs')].map(node=>node.scrollWidth-node.clientWidth)),[0,0,0],'Nothing is cut off'); await leave();
-  await resize(1000);
+  for (const width of [420,1000]) {
+    await resize(width); await shot(`settings-${width}`);
+    assert.deepEqual(await pane().evaluate(pane=>[pane,...pane.querySelectorAll('[role=tabpanel], .section-tabs, .status-settings select')].map(node=>node.scrollWidth-node.clientWidth).filter(Boolean)),[],`Nothing is cut off at ${width}px`);
+  }
+  await leave();
   await shows(built.id,'Waiting','lucide-clock','grey'); await shows(stopped.id,'Your turn · 12m','lucide-message-square','amber'); const saved = await load(); assert.ok(!('statuses' in saved) && !('icons' in saved));
   assert.deepEqual(errors,[]); passed = true;
   console.log('Status e2e passed');

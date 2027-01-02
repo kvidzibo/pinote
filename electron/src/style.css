@@ -1599,12 +1599,13 @@ span.change-note { display: block; }
 .archive-preview .archive-row:hover { background: none; }
 .archive-layout .headings { margin-top: 10px; }
 /* Settings → Actions → Status: one line per status, with its situations under it until there is room beside it. */
-.action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(0, 1fr) minmax(0, 1.2fr) 84px 40px 28px; padding-block: 4px; }
+.action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(0, 1fr) minmax(0, 1.2fr) 84px 162px 40px 28px; padding-block: 4px; }
 .status-settings .status-chips { grid-area: 2 / 3 / auto / -1; }
 .status-settings .status-problem { grid-column: 3 / -1; margin: 0; font-size: 12px; }
+.action-layout .status-settings .headings { align-items: start; }
 .action-layout .status-settings .headings > span { display: block; text-align: left; }
-.action-layout .status-settings .headings > span:nth-child(6) { text-align: center; }
-.action-layout .status-settings .headings > span:nth-child(7) { display: none; }
+.action-layout .status-settings .headings > span:nth-child(7) { text-align: center; }
+.action-layout .status-settings .headings > span:nth-child(8) { display: none; }
 .status-settings .action-name { overflow: visible; white-space: nowrap; }
 .status-settings :is(input:not(.check), select) { width: 100%; min-width: 0; min-height: 28px; padding: 3px 7px; font-size: 13px; }
 .status-settings .status-color option { background: #1c212a; color: #f3f5f8; }
@@ -1622,16 +1623,16 @@ button.status-look { display: inline-flex; align-items: center; justify-content:
 .status-choices button { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; }
 .status-choices .status-look { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; border-radius: 4px; }
 @container (min-width: 1000px) {
-  .action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(90px, 140px) minmax(110px, 170px) 84px 40px minmax(0, 1fr) 28px; }
-  .status-settings .status-chips { grid-area: 1 / 7; }
-  .status-settings .status-delete { grid-area: 1 / 8; }
-  .action-layout .status-settings .headings > span:nth-child(7) { display: block; }
+  .action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(90px, 140px) minmax(110px, 170px) 84px 162px 40px minmax(0, 1fr) 28px; }
+  .status-settings .status-chips { grid-area: 1 / 8; }
+  .status-settings .status-delete { grid-area: 1 / 9; }
+  .action-layout .status-settings .headings > span:nth-child(8) { display: block; }
 }
-@container (max-width: 480px) {
-  .action-layout .status-settings .action-setting { grid-template-columns: 24px 28px minmax(0, 1fr) 76px 28px 26px; }
-  .status-settings .status-text { grid-area: 2 / 3 / auto / -1; }
+@container (max-width: 640px) {
+  .action-layout .status-settings .action-setting { grid-template-columns: 24px 28px minmax(0, 1fr) 84px 36px 26px; }
+  .action-layout .status-settings :is(.status-text, .headings > span:nth-child(4)) { grid-area: 2 / 2 / auto / 4; }
+  .action-layout .status-settings :is(.status-click, .headings > span:nth-child(6)) { grid-area: 2 / 4 / auto / -1; }
   .status-settings .status-chips { grid-row: 3; }
-  .action-layout .status-settings .headings > span:nth-child(4) { display: none; }
 }
 .panel .archive-hint { margin: 2px 0 6px 36px; }
 .archive-sample { padding-bottom: 6px; background: #232832; }

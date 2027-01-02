@@ -99,11 +99,11 @@ try {
   await open(); await item().getByRole('checkbox').check(); await leave(); await line(failed).waitFor(); assert.deepEqual((await load()).taskActions.in_progress.shown,{preset:true});
   await closeApp(app); app = undefined;
   // The line stays out where the text of the status has the reason. Without a preset in any of them, none has a place for it.
-  const statuses = defaultStatuses(), { taskLaunch, ...rest } = await load(); statuses[0].text = '{name}: {reason} · {time}'; rest.taskActions.in_progress.row.push('kitty','edit','copy','start','tag','schedule'); rest.taskActions.in_progress.styles = {kitty:'both'};
+  const statuses = defaultStatuses(), { taskLaunch, ...rest } = await load(); statuses[0].text = statuses[1].text = '{name}: {reason} · {time}'; rest.taskActions.in_progress.row.push('kitty','edit','copy','start','tag','schedule'); rest.taskActions.in_progress.styles = {kitty:'both'};
   // The Actions button is off and has its place in front: it only comes to the rows that hide a button.
   rest.taskActions.in_progress.row = ['actions',...rest.taskActions.in_progress.row.filter(id=>id!=='actions')]; rest.taskActions.in_progress.shown = {preset:true,actions:false};
   await writeFile(stateFile,JSON.stringify({...rest,statuses}),{mode:0o600});
-  app = await launchApp({ env }); page = await app.firstWindow(); await row(done).locator('.task-status',{hasText:'Your turn: decision'}).waitFor({timeout:45_000}); assert.deepEqual(await places('.task-reason'),[]); await aligned('.task-title',5); await shot('reason-in-status');
+  app = await launchApp({ env }); page = await app.firstWindow(); await row(done).locator('.task-status',{hasText:'Needs you: decision'}).waitFor({timeout:45_000}); assert.deepEqual(await places('.task-reason'),[]); await aligned('.task-title',5); await shot('reason-in-status');
   assert.deepEqual(await places('.preset, .preset-gap'),[]);
   // Too narrow for every button, all rows keep the same column and lose what stands after the titles.
   for (let width=900;width>=340;width-=14) { await resize(width,860); await aligned('.task-title',5); assert.equal((await places('.task-reason')).length,width<700 && width>=560 ? 2 : 0,`Below 700px a status with a time drops its words, and the line is back: ${width}px`); assert.ok(await page.locator('#checklist .task-content').evaluateAll(rows=>rows.every(row=>row.scrollWidth<=row.clientWidth)),`The rows fit at ${width}px`); if (width===460 || width===340) await shot('crowded-'+width); }

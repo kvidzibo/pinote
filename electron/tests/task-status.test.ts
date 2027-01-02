@@ -10,7 +10,7 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { checksAhead, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
 import { initialState, type TaskOutlook, type WatcherAlert } from '../src/protocol.ts';
 import { validState } from '../src/security.ts';
-import { adoptStatusIcons, defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
+import { adoptStatusIcons, clickOpens, defaultStatuses, newStatus, opensFor, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
 
 const stopped = 1000, alert = (more: Partial<WatcherAlert> = {}): WatcherAlert => ({ taskId: 1, ids: ['a'], messages: ['PR #1 checks failed'], waiting: false, released: false, open: true, agentBusy: false, ...more });
 const session = (state: NonNullable<WatcherAlert['session']>['state'], more: Partial<WatcherAlert> = {}) => alert({ session: { state }, ...more });
@@ -21,26 +21,29 @@ const status = (facts: StatusFacts) => { const found = situationOf(facts); retur
 
 test('each situation belongs to one status, also in lists saved before or after it', () => {
   const where = (saved: TaskStatus[]) => { const list = taskStatuses(saved), all = list.flatMap(({ on }) => on).filter(id => id in SITUATIONS); assert.deepEqual([...all].sort(), [...SITUATION_IDS].sort()); return (id: Situation) => statusFor(id, list).id; };
-  const [turn, review, , , wait, work] = defaultStatuses(), own = { ...review, id: 'own-1', name: 'CI', on: ['ci'] };
+  const [turn, needs, review, , , wait, work] = defaultStatuses(), own = { ...review, id: 'own-1', name: 'CI', on: ['ci'] };
   assert.equal(where(defaultStatuses())('ci'), 'wait'); assert.deepEqual(taskStatuses(undefined), defaultStatuses());
   // One that is missing joins its default status, which comes back if the list has it no more.
   assert.deepEqual(['ci', 'judge', 'works', 'judging', 'judge-next'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'work', 'judging', 'judge']);
-  const full = [turn, review, wait, work, ...Array.from({ length: 26 }, (_, at) => newStatus(`own-${at}`))]; assert.equal(where(full)('judging'), 'wait', 'A full list takes no other one');
+  const full = [turn, needs, review, wait, work, ...Array.from({ length: 25 }, (_, at) => newStatus(`own-${at}`))]; assert.equal(where(full)('judging'), 'wait', 'A full list takes no other one');
+  // A list saved before Needs you keeps its grouping.
+  assert.equal(where([{ ...turn, on: [...turn.on, 'needs-you'] }, review, wait, work])('needs-you'), 'turn');
   // What a newer version knows is kept.
   const newer = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]).find(({ id }) => id === 'work')!; assert.equal(statusInk(newer.color), 'grey'); assert.deepEqual([savedStatuses([newer])![0].color, savedStatuses([newer])![0].on[0]], ['teal', 'reviewed']);
   assert.equal(savedStatuses(defaultStatuses().map(status => ({ ...status, name: status.name + ' ', on: [...status.on].reverse() }))), undefined, 'The defaults are not saved');
+  assert.equal(savedStatuses(defaultStatuses().map((status, at) => at ? status : { ...status, click: 'page' }))![0].click, 'page');
 });
 
 test('saved statuses are checked, but may name what a newer version knows', () => {
   const accepts = (statuses: unknown) => validState({ ...initialState(), statuses }), [turn, review] = defaultStatuses();
-  assert.ok(accepts(defaultStatuses())); assert.ok(accepts([{ ...turn, hidden: true, color: 'teal', on: ['reviewed'] }]));
-  for (const statuses of [[], null, [turn, turn], [turn, { ...review, on: ['asks'] }], [{ ...turn, name: ' ' }], [{ ...turn, text: '{nme}' }], [{ ...turn, icon: 'no-such-icon' }], [{ ...turn, hidden: false }], [{ ...turn, on: ['a b'] }], [{ ...turn, id: 'all' }], [{ id: 'turn', name: 'Your turn' }]]) assert.ok(!accepts(statuses), JSON.stringify(statuses));
+  assert.ok(accepts(defaultStatuses())); assert.ok(accepts([{ ...turn, hidden: true, color: 'teal', click: 'folder', on: ['reviewed'] }]));
+  for (const statuses of [[], null, [turn, turn], [turn, { ...review, on: ['asks'] }], [{ ...turn, name: ' ' }], [{ ...turn, text: '{nme}' }], [{ ...turn, icon: 'no-such-icon' }], [{ ...turn, hidden: false }], [{ ...turn, click: '' }], [{ ...turn, on: ['a b'] }], [{ ...turn, id: 'all' }], [{ id: 'turn', name: 'Your turn' }]]) assert.ok(!accepts(statuses), JSON.stringify(statuses));
   assert.ok(statusProblem({ name: 'A', text: '{name' })); assert.equal(statusProblem({ name: 'A', text: '' }), undefined);
 });
 
 test('icons chosen before statuses could be set carry over', () => {
   const state = { ...initialState(), icons: { 'agent-assigned': 'rocket', 'agent-origin': 'cat' } }; assert.ok(adoptStatusIcons(state));
-  assert.deepEqual(state.icons, { 'agent-origin': 'cat' }); assert.deepEqual(state.statuses?.map(({ icon }) => icon), ['message-square', 'eye', 'gavel', 'gavel', 'rocket', 'orbit']); assert.ok(validState(state)); assert.ok(!adoptStatusIcons(state));
+  assert.deepEqual(state.icons, { 'agent-origin': 'cat' }); assert.deepEqual(state.statuses?.map(({ icon }) => icon), ['message-square', 'message-circle-question-mark', 'eye', 'gavel', 'gavel', 'rocket', 'orbit']); assert.ok(validState(state)); assert.ok(!adoptStatusIcons(state));
 });
 
 test('what is empty in the text of a status takes its separator along', () => {
@@ -70,14 +73,16 @@ test('a task has one status: who is next on it', () => {
     ['Alert session fixes it', { ...ended(), alert: session('working') }, 'Working', 'fixing', 'session'],
     ['Alert session asks', { ...ended(), alert: session('needs_you') }, 'Your turn', 'asks', 'session'],
     ['Needs you, alert session already fixes a later conflict', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), alert: session('working') }, 'Working', 'fixing', 'session'],
-    ['Needs you, fix only queued', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), alert: session('queued') }, 'Your turn', 'needs-you', 'page'],
+    ['Needs you, fix only queued', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), alert: session('queued'), open: true }, 'Needs you', 'needs-you', 'kitty'],
     ['Finished, Pinote merges', { ...ended(merging), verdict: verdict('finished') }, 'Waiting', 'judge', 'page'],
     ['Finished, Pinote waits for a fresh check after another merge', { ...ended({ checks: 'due', ...merging }), verdict: verdict('finished') }, 'Waiting', 'ci', 'kitty'],
-    ['Finished, merge refused', { ...ended({ left: 'decide' }), verdict: verdict('needs_user') }, 'Your turn', 'needs-you', 'page'],
-    ['Finished, open PR, merging off or allowed after the verdict', { ...ended({ left: 'merging approved PRs is off' }), verdict: verdict('finished') }, 'Your turn', 'needs-you', 'page'],
+    ['Judge asks, session open', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), open: true }, 'Needs you', 'needs-you', 'kitty'],
+    ['Judge asks, session closed', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), closed: true }, 'Needs you', 'needs-you', 'resume'],
+    ['Judge asks, session gone', { ...ended({ left: 'decide' }), verdict: verdict('needs_user') }, 'Needs you', 'needs-you', 'page'],
+    ['Finished, open PR, merging off or allowed after the verdict', { ...ended({ left: 'merging approved PRs is off' }), verdict: verdict('finished'), open: true }, 'Needs you', 'needs-you', 'page'],
     ['Finished, no open PR, merging off', { ...ended({ next: { why: 'Pinote marks it Done' } }), verdict: verdict('finished') }, 'Waiting', 'judge', 'page'],
     ['Agent can go on, being sent or resumed', { ...ended({ next: { why: 'Pinote sends its agent back' } }), verdict: verdict('send_back'), closed: true }, 'Waiting', 'judge', 'page'],
-    ['Agent can go on, sending back off', { ...ended({ left: 'sending agents back is off' }), verdict: verdict('send_back') }, 'Your turn', 'needs-you', 'page'],
+    ['Agent can go on, sending back off', { ...ended({ left: 'sending agents back is off' }), verdict: verdict('send_back'), closed: true }, 'Needs you', 'needs-you', 'page'],
     ['You typed after the stop', ended({ touched: true, checks: 'running', next: { why: 'the judge reads it next' } }), 'Your turn', 'stopped', 'kitty'],
     ['You typed after the stop, alert queued', { ...ended({ touched: true }), alert: session('queued') }, 'Your turn', 'stopped', 'kitty'],
     ['You typed after the stop, so nobody gets the alert', { ...ended({ touched: true }), alert: alert({ waits: 'you typed or sent something after its own agent stopped' }) }, 'Your turn', 'fix', 'alert'],
@@ -100,7 +105,10 @@ test('a task has one status: who is next on it', () => {
   for (const [name, facts, expected, situation, opens] of cases) {
     const found = situationOf(facts);
     assert.equal(status(facts), expected, name); assert.equal(found?.situation, situation, name); assert.equal(found?.opens, opens, name);
-    if (found) assert.ok(SITUATIONS[found.situation].opens.includes(found.opens), `Settings tell where a click goes: ${name}`);
+    if (!found) continue;
+    for (const [click, goes] of [[undefined, opens], ['folder', opens], ['page', 'page'], ['kitty', facts.closed ? 'resume' : facts.open ? 'kitty' : 'page']]) {
+      assert.equal(opensFor(found, { click }, facts), goes, `${name}, Click: ${click}`); assert.ok(clickOpens(found.situation, { click }).includes(goes as Opens), `Settings tell where a click goes: ${name}, ${click}`);
+    }
   }
   assert.equal(situationOf({ ...ended(), verdict: verdict('needs_user') })!.since, stopped + 10);
 });
@@ -143,19 +151,19 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   await judged('limit'); { const { next } = outlook()[0]; assert.deepEqual(next, { until: now - 10 + 60_000, judge: 'waits', why: 'the judge waits for its usage limit' }); } pass(60_000);
   await judged('fails'); assert.deepEqual(shown(), ['Judge · waiting', 'the judge failed, and tries again (2 of 3)']); pass(60_000); await tick(); pass(300_000); await tick(); assert.deepEqual(shown(), ['Your turn', undefined]); assert.equal(outlook()[0].gaveUp, true); linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting'); assert.equal(outlook()[0].reads, undefined, 'It gave up');
 
-  await judged('needs_user'); assert.equal(shown()[0], 'Your turn');
+  await judged('needs_user'); assert.equal(shown()[0], 'Needs you');
   // Finished: a merge needs permission from before the verdict, completing the task none.
-  await judged('finished'); assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Agent complete']); own = { marksDone: true }; assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Done']); on = false; assert.deepEqual(shown(), ['Your turn', 'Judge is off']);
-  await judged('finished', [green]); assert.deepEqual(shown(), ['Your turn', 'merging approved PRs is off']); own = { mergesSince: now }; assert.deepEqual(shown(), ['Your turn', 'it is from before merging approved PRs was turned on']);
+  await judged('finished'); assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Agent complete']); own = { marksDone: true }; assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Done']); on = false; assert.deepEqual(shown(), ['Needs you', 'Judge is off']);
+  await judged('finished', [green]); assert.deepEqual(shown(), ['Needs you', 'merging approved PRs is off']); own = { mergesSince: now }; assert.deepEqual(shown(), ['Needs you', 'it is from before merging approved PRs was turned on']);
   await judged('finished', [green], { mergesSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1 after another check']); assert.deepEqual(step(), ['PR #1 merges after a check', false]); linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1']); assert.deepEqual(step(), ['PR #1 merges next', false]);
   await tick(); assert.deepEqual(merging, ['Merging PR #1', true]); assert.deepEqual(step(), ['PR #1 merge on hold', false]); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1: https://github.com/a/b/pull/1 cannot be merged yet: its checks run again']);
-  linked = [pr('closed', now)]; assert.deepEqual(shown(), ['Your turn', 'a PR was closed without a merge']); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(shown(), ['Judge · waiting', 'the judge reads it again, as a PR has another commit']);
-  await judged('finished', [green], { mergesSince: since }); merges = { refused: 'It is a draft.' } as MergeResult; linked = [pr('passing', now)]; await tick(); assert.equal(shown()[0], 'Your turn', 'Refused');
+  linked = [pr('closed', now)]; assert.deepEqual(shown(), ['Needs you', 'a PR was closed without a merge']); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(shown(), ['Judge · waiting', 'the judge reads it again, as a PR has another commit']);
+  await judged('finished', [green], { mergesSince: since }); merges = { refused: 'It is a draft.' } as MergeResult; linked = [pr('passing', now)]; await tick(); assert.equal(shown()[0], 'Needs you', 'Refused');
   // Agent can go on.
-  await judged('send_back'); assert.deepEqual(shown(), ['Your turn', 'sending agents back is off in the settings']); own = { sendsSince: now }; assert.equal(shown()[0], 'Your turn', 'Allowed after the verdict');
-  await judged('send_back', [], { sendsSince: since }); { const db = new DatabaseSync(database + '.local.db'); db.exec('DELETE FROM verdict_acts'); db.close(); } linked = [pr('pending', now)]; assert.deepEqual(shown(), ['Your turn', 'its session ran an older pi-note']);
+  await judged('send_back'); assert.deepEqual(shown(), ['Needs you', 'sending agents back is off in the settings']); own = { sendsSince: now }; assert.equal(shown()[0], 'Needs you', 'Allowed after the verdict');
+  await judged('send_back', [], { sendsSince: since }); { const db = new DatabaseSync(database + '.local.db'); db.exec('DELETE FROM verdict_acts'); db.close(); } linked = [pr('pending', now)]; assert.deepEqual(shown(), ['Needs you', 'its session ran an older pi-note']);
   LocalStore.openTask(database, 'session', file, 1);
   await judged('send_back', [], { sendsSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote sends its agent back']); assert.deepEqual(step(), ['Sends agent back next', false]); await tick(); assert.deepEqual(shown(), ['Waiting', 'its agent is sent back to it']); assert.deepEqual(step(), ['Sending agent back', true]);
-  LocalStore.recordInput(database, 1, now, false); assert.deepEqual(shown(), ['Your turn', 'you typed or sent something since']);
+  LocalStore.recordInput(database, 1, now, false); assert.deepEqual(shown(), ['Needs you', 'you typed or sent something since']);
   task.text = 'Fix more'; assert.deepEqual(shown(), ['Your turn', undefined], 'Edited since'); assert.equal(outlook()[0].touched, true);
 });

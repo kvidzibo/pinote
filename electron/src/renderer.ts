@@ -19,7 +19,7 @@ import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, wi
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
 import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order';
-import { defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, STATUS_COLORS, STATUS_LIMITS, statusFor, statusInk, statusKey, statusProblem, statusText, taskStatuses, type Opens, type Situated, type Situation, type TaskStatus } from './task-status';
+import { clickOpens, defaultStatuses, newStatus, opensFor, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, STATUS_CLICKS, STATUS_COLORS, STATUS_LIMITS, statusClick, statusFor, statusInk, statusKey, statusProblem, statusText, taskStatuses, type Opens, type Situated, type Situation, type StatusFacts, type TaskStatus } from './task-status';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
@@ -2912,9 +2912,10 @@ function statusList(): readonly TaskStatus[] {
 function statusOf(task: Task): ShownStatus | undefined {
   if (!isProgress(task)) return;
   const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
-  const found = situationOf({ complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
-    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id] });
-  return found && { ...found, status: statusFor(found.situation, statusList()) };
+  const facts: StatusFacts = { complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: !!active?.openTasks?.includes(task.id) };
+  const found = situationOf(facts), status = found && statusFor(found.situation, statusList());
+  return found && status && { ...found, status, opens: opensFor(found, status, facts) };
 }
 /** Why a task has its status, in words that follow the status name. */
 function statusReason(task: Task, { situation }: Situated): string {
@@ -2980,13 +2981,18 @@ function statusTip(task: Task, found: ShownStatus): string {
     outlook?.gaveUp && 'The judge failed too often, and gave up',
     situation !== 'closed' && !judged && active?.lostSessions?.[task.id] && !active.liveSessions?.includes(active.lostSessions[task.id]) && 'Its Pi session is closed'].filter(Boolean).join('\n');
 }
-function openStatus(task: Task): unknown {
-  switch (statusOf(task)?.opens) {
+/** What the status on the task page opens: only a closed session, as nothing else there does. The page has the rest. */
+const pageOpens = (found?: ShownStatus): Opens | undefined => found?.situation === 'closed' ? 'resume' : undefined;
+async function openStatus(task: Task, onPage = false): Promise<void> {
+  const found = statusOf(task);
+  switch (onPage ? pageOpens(found) : found?.opens) {
     case 'page': return openReview(task, '[data-row-element="status"]');
     case 'alert': return alertMenu(task);
     case 'session': return openAlertSession();
     case 'resume': api.logUse('action', 'resume'); return resumeSession(task, active?.lostSessions?.[task.id]);
-    case 'kitty': return goToKitty(task.id);
+    case 'kitty':
+      // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
+      if (!await goToKitty(task.id) && !closing && (found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
   }
 }
 /** The icon and colour of a status. */
@@ -2997,8 +3003,8 @@ function statusBadge(status: TaskStatus, style: TaskRowStyle, run?: () => unknow
   return badge;
 }
 /** Its text and tooltip move on without a new row, which would close an open action menu. */
-function drawStatus(badge: HTMLElement, task: Task, found: ShownStatus): void {
-  const title = statusTip(task, found) + (badge instanceof HTMLButtonElement ? `\nClick: ${opensText[found.opens]}` : '');
+function drawStatus(badge: HTMLElement, task: Task, found: ShownStatus, opens: Opens | undefined = found.opens): void {
+  const title = statusTip(task, found) + (badge instanceof HTMLButtonElement && opens ? `\nClick: ${opensText[opens]}` : '');
   if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', `Task ${task.id}: ${title.replaceAll('\n', '. ')}`); }
   drawStatusText(badge, found, shortReason(task, found));
 }
@@ -4208,8 +4214,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 function pageStatus(task: Task): HTMLElement {
   const found = statusOf(task);
   if (!found) return el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
-  // The page has the rest of what a click in the row opens, but nothing else to resume a closed session.
-  const badge = statusBadge(found.status, 'both', found.opens === 'resume' ? () => openStatus(task) : undefined, actionBlocked(task, 'resume') || closedEdits.has(task.id)); drawStatus(badge, task, found); return badge;
+  const opens = pageOpens(found), badge = statusBadge(found.status, 'both', opens && (() => openStatus(task, true)), actionBlocked(task, 'resume') || closedEdits.has(task.id)); drawStatus(badge, task, found, opens); return badge;
 }
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
   bar.replaceChildren(pageStatus(task));
@@ -5357,7 +5362,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (summariesOff) lists[1].querySelector('[data-element="summary"]')?.after(el('p', 'Saved summaries are shown. To get new ones for your own tasks, turn on Task summaries in Pi.', 'settings-hint archive-hint'));
     fitSample(); for (const list of lists) focusHandle(list, focus);
   }
-  const statusItems = el('div'), statusNotes = el('p', undefined, 'settings-hint'), statusHeading = listHeading('', 'Name', 'Text', 'Colour', 'Show', 'Shown for · click one to move it');
+  const statusItems = el('div'), statusNotes = el('p', undefined, 'settings-hint'), statusHeading = listHeading('', 'Name', 'Text', 'Colour', 'Click', 'Show', 'Shown for · click one to move it');
   // The whole list counts as one setting for the New mark.
   const statusCaption = el('span', undefined, 'action-name'); statusCaption.append(el('span', 'Icon')); statusHeading.children[1].replaceWith(statusCaption); statusHeading.dataset.element = 'statuses';
   statusNotes.textContent = 'Click what a status shows for to move it to another one. Text takes {name}, {reason} (a word or two, such as CI) and {time}. An empty one takes the punctuation before it along. The list is the order of “By status” in Window, top first. It does not decide which status a task has.';
@@ -5365,10 +5370,10 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const added = newStatus(`own-${crypto.randomUUID().slice(0, 8)}`); statuses.push(added); drawStatuses(added.id, '.status-name'); statusItems.querySelector<HTMLInputElement>(`[data-element="${added.id}"] .status-name`)?.select(); mark();
   }), 'New status'), addLine = el('div', undefined, 'controls action-create'); addLine.append(addStatus);
   const ruleHeading = el('p', 'Which one counts · fixed', 'settings-heading'), rules = el('ol', undefined, 'status-rules');
-  const ruleNotes = el('p', 'Pinote takes the first of these that is true, whatever you set above: in another order, a status could be false. Two agents at work on one task are an alert that needs your choice, and only a question comes before that. Once you typed after an agent stopped, what comes by itself no longer counts. A click on a status goes where you can act.', 'settings-hint');
+  const ruleNotes = el('p', 'Pinote takes the first of these that is true, whatever you set above: in another order, a status could be false. Two agents at work on one task are an alert that needs your choice, and only a question comes before that. Once you typed after an agent stopped, what comes by itself no longer counts. Where a click goes is as set under Click.', 'settings-hint');
   statusBox.append(statusHeading, statusItems, addLine, statusNotes, ruleHeading, ruleNotes, rules);
   const drawRules = () => rules.replaceChildren(...SITUATION_IDS.map(id => {
-    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
+    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}`, el('span', ` · a click ${clickOpens(id, status).map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
   }));
   /** Puts a situation into the status the user picks. */
   function moveSituation(id: Situation): void {
@@ -5417,12 +5422,14 @@ function configureTaskActions(modal: Pane, select?: string): void {
       };
       const colour = el('select', undefined, 'status-color'); colour.append(...Object.entries(STATUS_COLORS).map(([value, name]) => new Option(name, value))); colour.value = colour.dataset.ink = statusInk(own.color); colour.disabled = locked(); colour.setAttribute('aria-label', 'Colour');
       colour.addEventListener('change', () => { own.color = colour.value; drawStatuses(id, '.status-color'); mark(); });
+      const click = el('select', undefined, 'status-click'); click.append(...Object.entries(STATUS_CLICKS).map(([value, name]) => new Option(name, value))); click.value = statusClick(own); click.disabled = locked(); click.setAttribute('aria-label', 'Click'); click.title = 'Where a click on this status goes';
+      click.addEventListener('change', () => { if (click.value) own.click = click.value; else delete own.click; drawRules(); mark(); });
       const show = check('', !own.hidden, shown => { if (shown) delete own.hidden; else own.hidden = true; drawRules(); });
       const chips = el('div', undefined, 'status-chips'), known = SITUATION_IDS.filter(situation => own.on.includes(situation));
       for (const situation of known) { const chip = button(null, `Move ${SITUATIONS[situation].label} to another status`, () => moveSituation(situation), locked() || order.length < 2); chip.dataset.situation = situation; chip.append(SITUATIONS[situation].label); chips.append(chip); }
       if (!known.length) chips.append(el('span', 'Nothing yet: click one of another status to move it here.', 'settings-hint'));
       const drop = button('trash', '', () => deleteStatus(own), locked() || order.length < 2); drop.classList.add('status-delete');
-      row.append(input('name', 'Name'), input('text', 'Text'), colour, show, chips, drop, problem); relabel(); validate();
+      row.append(input('name', 'Name'), input('text', 'Text'), colour, click, show, chips, drop, problem); relabel(); validate();
     });
     addStatus.disabled = locked() || statuses.length >= STATUS_LIMITS.count; drawRules();
     if (focus) statusItems.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus();
@@ -5476,7 +5483,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const reset = button('reset', 'Restore default task actions…', () => {
     const [name, description] = archived ? ['Archive rows', 'The items of the Archive’s rows, their order, icons and styles return to their defaults.']
       : multi ? ['Multi-select', 'The actions of the selection toolbar, their order, icons and styles return to their defaults.']
-      : ofStatus ? ['statuses', 'The names, texts, icons, colours and order of the statuses, and what each shows for, return to their defaults. Statuses you added are deleted.']
+      : ofStatus ? ['statuses', 'The names, texts, icons, colours and order of the statuses, what each shows for and where a click goes return to their defaults. Statuses you added are deleted.']
       : [actionStateLabels[selected], `The row and menu of “${actionStateLabels[selected]}” tasks return to their defaults. Custom actions stay, in the menu only.`];
     confirmAction(`Reset ${name}`, description, `Reset ${name}`, async () => {
       if (locked()) return;
@@ -5762,13 +5769,15 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
-async function focusKitty(id: number): Promise<void> {
-  if (closing) return;
+/** Whether it is there. */
+async function focusKitty(id: number): Promise<boolean> {
+  if (closing) return false;
   const result = await call('focus_kitty', { id });
   if (result && !result.found) report(`Task #${id} is not open in a running Pi in Kitty.`);
+  return !!result?.found;
 }
 /** From a control other than the Go to Kitty tab action. */
-function goToKitty(id: number): Promise<void> { api.logUse('action', 'focus'); return focusKitty(id); }
+function goToKitty(id: number): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id); }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();

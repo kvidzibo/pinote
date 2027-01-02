@@ -181,16 +181,18 @@ try {
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
     await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=${status}][title*="${text}"]`), icon = mark('turn','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
-    assert.match(await icon.getAttribute('title'),/^Your turn for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
+    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=${status}][title*="${text}"]`), icon = mark('needs','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
+    assert.match(await icon.getAttribute('title'),/^Needs you for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
     await shot('judge-row'); await says('All fixed.');
-    await selectTaskAction(page,judged.id,'Open task');
+    // The question is answered in the session: its tab, or the task page for a Pi that is not in Kitty.
+    const openIn = task => until(async()=>{ LocalStore.openTask(database,one,file,task); return true; },'The session is recorded'), goes = text => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=needs][title$="Click: ${text}"]`);
+    await openIn(judged.id); await openIn(undefined); await goes('resumes its Pi session in Kitty').waitFor();
+    await openIn(judged.id); await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
     // The user answers there. The text goes to the session, which is open, or says why it cannot.
-    const openIn = task => until(async()=>{ LocalStore.openTask(database,one,file,task); return true; },'The session is recorded');
     const asked = page.locator('.review-page'), bar = name => asked.getByRole('button',{name,exact:true}), box = asked.getByRole('textbox',{name:'Answer',exact:true}), hint = text => asked.locator('.review-reply [role=status]',{hasText:text});
     await openIn(judged.id); await openIn(undefined); await bar('Resume session').waitFor(); assert.ok(await bar('Answer').evaluate(button=>button.matches('.primary'))); await bar('Complete').waitFor(); await bar('Launch options').waitFor(); await shot('answer-closed');
     await bar('Answer').click(); await box.fill('Take blue'); await hint('Resumes its Pi session in Kitty and sends this').waitFor(); await bar('Cancel').click(); assert.ok(await bar('Answer').evaluate(button=>button===document.activeElement));
