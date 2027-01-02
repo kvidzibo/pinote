@@ -8,7 +8,7 @@ import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension, type AskProgress } from './ask-model.ts';
 import { imageHashes, MARKDOWN } from './images.ts';
-import { fileProblem, type ListedFile } from './listed-files.ts';
+import { fileProblem, MISSING, type ListedFile } from './listed-files.ts';
 import { judge, sameTitle, type FollowUp, type KnownTasks, type ReasonLength, type Spec, type Work } from './judge.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
@@ -154,6 +154,9 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 
 /** What the judge reads at most of pull requests and specs, and of one file the task only names, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
+const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
+/** Whether a path in the folder of a task is a link to something outside it. */
+const leaves = (folder: string | null, path: string, real: string) => !!folder && !outside(folder, path) && outside(realpathSync(folder), real);
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, as they are in its folder. Ends once they
  * have more than `room` characters. */
 function specs(store: Store, { text }: Note, folder: string | null, room: number): Spec[] {
@@ -165,7 +168,6 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     const file = store.image(hash);
     if (file?.mime === MARKDOWN) add({ name: names.get(hash) ?? 'attached.md', text: Buffer.from(file.bytes).toString() });
   }
-  const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
   // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
   for (const [, , quoted, plain] of text.replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
     if (room < 0) return found;
@@ -175,7 +177,7 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     try {
       const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
       // A link in the folder must not lead to anything else.
-      if (seen.has(real) || !file.isFile() || file.ino !== there.ino || file.dev !== there.dev || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
+      if (seen.has(real) || !file.isFile() || file.ino !== there.ino || file.dev !== there.dev || !/\.md$/i.test(real) || leaves(folder, path, real)) continue;
       seen.add(real);
       const text = file.size <= 4 * MAX_NAMED ? readFileSync(opened, 'utf8') : undefined; // At most four bytes each.
       add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
@@ -189,16 +191,25 @@ function knownTasks(store: Store, { id, tag }: Note, runs: { started: number; fi
   const saved = store.outcome(id, Date.now(), runs.map(({ started, finished }) => [started, finished])).followUps;
   return { open: store.open_notes(tag).filter(note => note.id !== id && note.tag === tag && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title }) => title), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
 }
-/** What the agent listed with its drafts, within the limits of `add`. They are read before anything is saved, and one that cannot be used costs nothing else. */
-async function readFiles(paths: string[]): Promise<ListedFile[]> {
+/** What the agent listed with a draft, within the limits of `add`. It is read before anything is saved, and a file that cannot be used costs nothing else.
+ * `copy`: what an earlier verdict stored of one that is gone since. */
+async function readFiles(paths: string[], folder: string | null, copy: (path: string) => Uint8Array | undefined): Promise<ListedFile[]> {
   const { readImage, readMarkdown } = await import('./preview.ts'), files: ListedFile[] = []; let images = 0, documents = 0;
-  for (const path of paths) try {
-    const markdown = /\.md$/i.test(path);
-    if (markdown ? documents === 10 : images === 20) { files.push({ path, problem: markdown ? 'More than 10 Markdown files' : 'More than 20 images' }); continue; }
-    files.push({ path, preview: markdown ? readMarkdown(path) : await readImage(path) }); if (markdown) documents++; else images++;
-  } catch (error) {
-    if (cancellationSignal.aborted) throw error;
-    files.push({ path, problem: fileProblem(error) });
+  for (const path of paths) {
+    const markdown = /\.md$/i.test(path), read = (from: string, bytes?: Uint8Array) => markdown ? readMarkdown(from, bytes) : readImage(from, bytes);
+    let file: ListedFile;
+    if (markdown ? documents === 10 : images === 20) file = { path, problem: markdown ? 'More than 10 Markdown files' : 'More than 20 images' };
+    else try {
+      const real = realpathSync(path);
+      // The judge of the created task gets a Markdown file, so a link must not lead to anything else.
+      file = markdown && !/\.md$/i.test(real) || leaves(folder, path, real) ? { path, problem: 'A link to another file' } : { path, preview: await read(real) };
+    } catch (error) {
+      if (cancellationSignal.aborted) throw error;
+      const problem = fileProblem(error), bytes = problem === MISSING ? copy(path) : undefined;
+      file = bytes ? { path, preview: await read(path, bytes) } : { path, problem };
+    }
+    if (file.preview) { if (markdown) documents++; else images++; }
+    files.push(file);
   }
   return files;
 }
@@ -225,7 +236,12 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   if (!read(() => true)) return { changed: false };
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
   const save = async ({ followUps = [], ...verdict }: Omit<Verdict, 'commits'> & { followUps?: FollowUp[] }): Promise<JudgeResult> => {
-    const tasks: (Omit<FollowUp, 'files'> & { files?: ListedFile[] })[] = []; for (const { files, ...task } of followUps) tasks.push({ ...task, ...(files && { files: await readFiles(files) }) });
+    const tasks: (Omit<FollowUp, 'files'> & { files?: ListedFile[] })[] = [];
+    for (const { files, ...task } of followUps) {
+      const known = files && read((store, note, folder) => ({ folder, files: store.suggestions(note.id).find(({ title, created }) => created === null && sameTitle(title, task.title))?.files }));
+      const copy = (path: string) => { const hash = known?.files?.find(file => file.path === path)?.hash; return hash === undefined ? undefined : read(store => store.image(hash)?.bytes); };
+      tasks.push({ ...task, ...(known && { files: await readFiles(files!, known.folder, copy) }) });
+    }
     let suggested: SuggestedTask[] = [];
     // An earlier list stays with any other verdict, for the next judgement.
     const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, tasks, links); } finally { store.close(); } };

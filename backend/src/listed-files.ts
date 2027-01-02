@@ -43,9 +43,10 @@ export function listedFiles(gaps: string[]): string[][] {
 /** As a task or the judge's card can show it. */
 export const shownPath = (path: string) => path.replace(/[`\p{C}\p{Zl}\p{Zp}]/gu, ' ');
 export const fileName = (path: string) => shownPath(basename(path));
+export const MISSING = 'Missing';
 /** Why a file cannot be attached, without its name or path, so that it can be logged. */
 export function fileProblem(error: unknown): string {
   if (error instanceof NoteError) return error.message.replace(/: .*$|\.$/s, '');
   const { code } = error as NodeJS.ErrnoException;
-  return code === 'ENOENT' || code === 'ENOTDIR' ? 'Missing' : `Cannot be read${code ? ` (${code})` : ''}`;
+  return code === 'ENOENT' || code === 'ENOTDIR' ? MISSING : `Cannot be read${code ? ` (${code})` : ''}`;
 }

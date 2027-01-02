@@ -72,10 +72,10 @@ function jpegEnds(bytes: Buffer): boolean {
   return false;
 }
 
-/** An ordinary image in any stored format, labelled by its file name. */
-export async function readImage(path: string): Promise<Preview> {
+/** An ordinary image in any stored format, labelled by its file name. `copy`: its content, if it is known already. */
+export async function readImage(path: string, copy?: Uint8Array): Promise<Preview> {
   checkCancelled();
-  const bytes = readSource(path), { mime } = imageInfo(bytes);
+  const bytes = copy ? Buffer.from(copy) : readSource(path), { mime } = imageInfo(bytes);
   // Only PNG has a decoder here; for the others, detect files cut short.
   if (mime === 'image/png') await decodePng(bytes);
   else if (mime === 'image/gif' ? bytes.at(-1) !== 0x3b
@@ -85,12 +85,12 @@ export async function readImage(path: string): Promise<Preview> {
   return { bytes, alt, attach: (text, hash) => attach(text, hash, alt, 'image') };
 }
 
-/** A Markdown file, linked by its file name. */
-export function readMarkdown(path: string): Preview {
+/** A Markdown file, linked by its file name. `copy`: its content, if it is known already. */
+export function readMarkdown(path: string, copy?: Uint8Array): Preview {
   checkCancelled();
   const name = basename(path);
   if (!/\.md$/i.test(name)) throw new NoteError(`Only .md files can be attached: ${name}`);
-  const bytes = readSource(path, MAX_MARKDOWN_BYTES, 'Markdown');
+  const bytes = copy ? Buffer.from(copy) : readSource(path, MAX_MARKDOWN_BYTES, 'Markdown');
   let valid = !bytes.includes(0);
   try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { valid = false; }
   if (!valid) throw new NoteError(`Not a UTF-8 text file: ${name}`);

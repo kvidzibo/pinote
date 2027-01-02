@@ -37,7 +37,7 @@ export interface OutcomeTask { id:number; title:string; state:string }
 /** A task the judge suggests to create once another one is done. `chosen`: the user ticked or unticked it. `created`: the task made from it. */
 export interface SuggestedTask { id:number; title:string; /** One line about it, or of more than one, the whole task as its agent drafted it, with its title. */ text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null; /** Created with others, it is the step after them in a chain. */ linked?:true; files?:SuggestedFile[] }
 /** A file listed with a suggested task. `text` is what it adds to the created one: a reference to the stored copy or, with a `problem`, a line that names it. */
-export interface SuggestedFile { path:string; name:string; text:string; problem?:string }
+export interface SuggestedFile { path:string; name:string; text:string; /** Of the stored copy. */ hash?:string; problem?:string }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null;
@@ -570,25 +570,22 @@ export class Store {
       if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='linked'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN linked INTEGER NOT NULL DEFAULT 0');
       // Made before 0.138.0.
       if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='files'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN files TEXT');
-      const copies=new Map(this.suggestions(id).flatMap(task=>(task.files??[]).filter(file=>!file.problem).map(file=>[file.path,file] as const)));
       const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
       this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
       this.run("UPDATE suggested_tasks SET run='' WHERE note_id=? AND created_id IS NULL",id);
       for(const {title,text,important,files=[]} of tasks) {
         const choice=before.get(caseFold(title));
         if(choice) this.run('DELETE FROM suggested_tasks WHERE id=?',choice.id);
-        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked,files) VALUES (?,?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked),files.length?JSON.stringify(this.keepFiles(followUpText(id,'x'.repeat(200),title,text),files,copies)):null);
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked,files) VALUES (?,?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked),files.length?JSON.stringify(this.keepFiles(followUpText(id,'x'.repeat(200),title,text),files)):null);
       }
       return this.suggestions(id,run);
     });
   }
-  /** Stores what a suggested task brings, as /tmp may be empty by the time it is created. `body` is its text, as long as it can get. `copies`: from an earlier list, for what is gone since. */
-  private keepFiles(body:string,files:ListedFile[],copies:Map<string,SuggestedFile>):SuggestedFile[] {
+  /** Stores what a suggested task brings, as /tmp may be empty by the time it is created. `body` is its text, as long as it can get. */
+  private keepFiles(body:string,files:ListedFile[]):SuggestedFile[] {
     return files.map(({path,preview,problem})=>{
-      const name=fileName(path), copy=copies.get(path);
-      const add=(next:string)=>{ const text=validate_text(next).slice(body.length); body+=text; return text; };
-      if(preview) try { return {path,name,text:add(this.withPreview(body,preview))}; } catch(error) { problem=fileProblem(error); }
-      if(copy&&imageHashes(copy.text).every(hash=>this.image(hash))) try { return {...copy,text:add(body+copy.text)}; } catch { /* No room for it, either. */ }
+      const name=fileName(path), add=(next:string)=>{ const text=validate_text(next).slice(body.length); body+=text; return text; };
+      if(preview) try { const {hash}=this.insertImage(preview.bytes,preview.info); return {path,name,text:add(preview.attach(body,hash)),hash}; } catch(error) { problem=fileProblem(error); }
       let text=''; try { text=add(`${body}\n\nListed with this draft, but not attached: \`${shownPath(path)}\` (${problem})`); } catch { /* Only the card names it. */ }
       return {path,name,text,problem};
     });
