@@ -360,6 +360,9 @@ test('a watcher result or an unchanged task starts no CLI process, while task ch
   assert.notEqual(await started(view), 0, 'A refresh without a reported change reads tasks again');
   await context();
   assert.equal(await started(context), 0, 'An unchanged task is not read again');
+  const now = Date.now, clock = t.mock.method(Date, 'now', () => now() + 11_000);
+  assert.notEqual(await started(context), 0, 'After 10 seconds it is, as a wrapper may use another database');
+  clock.mock.restore();
   await cli('edit', String(task.id), 'Changed elsewhere');
   assert.match(await context(), /Changed elsewhere/);
   await watcherResult();

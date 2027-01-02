@@ -64,11 +64,11 @@ function sharedSerial<T>(run: () => Promise<T>): Promise<T> {
 const context = (meta: Record<string, unknown> | undefined) => Context.parse(meta?.[CONTEXT]);
 // Executables that already reported a supported version, by file identity: a
 // replaced CLI, or another one found first on PATH, is checked again, and a
-// failed check is not remembered. A relative path is checked on every call.
+// failed check is not remembered.
 const supported = new Map<string, { canFail: boolean }>();
 async function executable(command: string): Promise<string | null> {
-  for (const path of command.includes('/') ? [command] : (process.env.PATH ?? '').split(':').map((folder) => join(folder, command))) {
-    if (!isAbsolute(path)) return null;
+  // Not join(): it would resolve '..' before symbolic links, unlike running the command.
+  for (const path of command.includes('/') ? [command] : (process.env.PATH ?? '').split(':').map((folder) => `${folder || '.'}/${command}`)) {
     try {
       await fs.access(path, constants.X_OK);
       const stat = await fs.stat(path);
@@ -108,7 +108,12 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
 const lastReads = { version: '', outputs: new Map<string, string>(), since: 0 };
 const forgetReads = () => { lastReads.outputs = new Map(); lastReads.since = Date.now(); };
 // A `note` wrapper may use another database, whose changes do not show here: no agent gets a task read long ago.
-const forgetOldReads = () => { if (Math.abs(Date.now() - lastReads.since) > 10_000) forgetReads(); };
+// Only views read the list. They keep it, so that a watcher result alone still starts no process.
+const forgetOldTasks = () => {
+  if (Math.abs(Date.now() - lastReads.since) <= 10_000) return;
+  for (const key of lastReads.outputs.keys()) if (!key.startsWith('["list"')) lastReads.outputs.delete(key);
+  lastReads.since = Date.now();
+};
 const databaseVersion = (path: string) => [path, `${path}-wal`].map((file) => {
   const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
   return stat ? [file, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
@@ -120,6 +125,7 @@ function reminderDue(notes: ReturnType<typeof notesVersion>) {
   finally { notes.close(); }
 }
 async function answered(cli: string | null, args: string[], run: () => Promise<string>): Promise<string> {
+  if (args[0] === 'agent' && (args[1] === 'tags' || args[1] === 'image')) return run();
   // Anything else may write, also when it fails: what was read before no longer counts.
   if (cli === null || args[0] !== 'list' && !(args[0] === 'agent' && args[1] === 'get')) { forgetReads(); return run(); }
   // SQLite keeps the WAL beside the file that a symlink points to. Taken before reading: a change during a read is read again.
@@ -681,9 +687,9 @@ return {
     const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
     return view(data, ...features(meta), options.watcherLogPath);
   }),
-  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => { forgetOldReads(); return agentContext(context(meta).state, signal, options.fieldAutomation, isCommand); }),
+  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => { forgetOldTasks(); return agentContext(context(meta).state, signal, options.fieldAutomation, isCommand); }),
   action: (input: unknown, signal: AbortSignal) => sharedSerial(async () => {
-  forgetOldReads();
+  forgetOldTasks();
   const params = Action.parse(input);
   const caller = context(params._meta);
   const state = caller.state;
@@ -794,7 +800,7 @@ return {
   }),
   /** Agent tools and their internal reads. Throws on invalid input or a rejected write; only a rejected field revision is retried. */
   tool: (name: string, input: unknown, meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
-    forgetOldReads();
+    forgetOldTasks();
     const caller = context(meta), state = caller.state;
     let result: unknown;
     if (name === 'get_task') {
