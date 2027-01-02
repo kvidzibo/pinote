@@ -1208,7 +1208,7 @@ async function boot() {
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
           ...(goOn && { prompt: 'continue' }), ...(send && { send }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
-        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${!state.resumeContinues ? '' : asks ? ', as the judge left the task to the user' : ', as sending needs Pinote 0.141.0 or newer'}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
+        if ((resumed as Result<unknown>).ok) log(`Pi session of task ${task} resumed in Kitty: ${send ? 'Pi sends "continue"' : goOn ? `"continue" left in its editor${!state.resumeContinues ? '' : asks ? ', as the judge has a question for the user' : ', as sending needs Pinote 0.141.0 or newer'}` : wake ? 'a watcher alert follows' : 'no prompt'}`);
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);
         return resumed;

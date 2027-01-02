@@ -152,8 +152,8 @@ export function situationOf({ complete, running, finished, outlook = { task: 0 }
   if (works !== undefined || alert?.agentBusy) return is('works', 'kitty', works);
   // Something needs you.
   if (alert && !inHand(alert)) return is('fix', 'alert', alert.since ?? stopped ?? finished);
-  // The judge's question is answered in the session. Any other verdict left to you is about what Pinote may do.
-  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', current?.verdict === 'needs_user' ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
+  // The judge's question is answered in its session, if that is known. Any other verdict left to you is about what Pinote may do.
+  if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', current?.verdict === 'needs_user' && asked ? ownSession({ closed, open, asked }) : 'page', current?.at ?? stopped);
   if (complete) return is('complete', 'page', finished);
   // Something comes by itself, unless you typed since the stop: Pinote then does nothing.
   if (!touched) {
