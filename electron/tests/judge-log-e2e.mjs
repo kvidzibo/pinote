@@ -84,12 +84,12 @@ try {
   assert.deepEqual(await groups(),['Today · 3','Yesterday · 1']);
   // Earlier ones: the outcome beside the reason, what followed, and the way to the next judgement.
   assert.equal(await row('Retry failed').first().locator('.judge-reason').textContent(),'Waits until you merge #415 · The PR has the retry and its test.');
-  const asked = row('Retry failed').nth(1); await open(asked); assert.equal(await asked.locator('.judge-step').nth(4).textContent(),'Pinote accepted what the agent recommended · 2 of 3');
+  const asked = row('Retry failed').nth(1); await open(asked); assert.equal(await asked.locator('.judge-step').nth(4).textContent(),'Pinote sent the agent back with a yes · 2 of 3');
   await asked.getByRole('button',{name:'Message to the agent',exact:true}).click(); assert.match(await asked.getByRole('region',{name:'Message to the agent',exact:true}).textContent(),/as if the user had said yes[^]*Update the docs in the same PR\?/);
   const back = row('Retry failed').nth(2); await open(back);
   assert.deepEqual(await back.locator('.judge-step').allTextContents(),['Agent stopped','Pinote checked its work','Sent to the judge · large · low thinking','Judge answered: Agent can go on','Pinote sent the agent back · 1 of 3','Agent went on · in its open Pi session']);
   await back.getByRole('button',{name:'Message to the agent',exact:true}).click(); assert.match(await back.getByRole('region',{name:'Message to the agent',exact:true}).textContent(),/The test that the task asks for is missing\./);
-  await back.getByRole('button',{name:/^Show the judgement at/}).click(); await log.getByText('Waits until you merge #415').waitFor(); await shot('judge-log-history');
+  await asked.getByRole('button',{name:/^Show the judgement at/}).click(); await log.getByText('Waits until you merge #415').waitFor(); await shot('judge-log-history');
   const before = row('Compare queue'); await open(before); await before.getByText('Judged before sessions were saved').waitFor();
   const search = log.getByRole('searchbox',{name:'Find in judge log',exact:true});
   await search.fill('choose a lib'); assert.deepEqual(await groups(),['Yesterday · 1']); await search.fill('');

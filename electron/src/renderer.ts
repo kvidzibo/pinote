@@ -8862,7 +8862,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
       case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
-        return [own('undo-2'), answers ? 'Pinote accepted what the agent recommended' : 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], // Agents were told something else while they could be allowed to save follow-up tasks.
+        return [own('undo-2'), answers ? 'Pinote sent the agent back with a yes' : 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], // Agents were told something else while they could be allowed to save follow-up tasks.
           ...said === undefined || !asks ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, answers))]]])]]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
         const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }

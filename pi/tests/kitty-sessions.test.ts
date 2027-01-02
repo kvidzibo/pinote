@@ -167,7 +167,10 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   client = await open({ task_id: task.id, updated_at: get().updated_at, resume: session }, client.entries, 'startup', '', 'tui', session);
   assert.equal(told().length, 3);
   // With what it recommended, the fixed text says yes for the user, and what that never covers.
-  await back(undefined, [{ question: 'Update the docs?', answer: 'Yes.' }]); await look(); assert.equal(told().length, 4);
+  await back(undefined, [{ question: 'Update the docs?', answer: 'Yes.' }]);
+  // Before 0.167.0, Pi compared what stands before the first colon, after any "compact:", with the task, and took nothing else.
+  const local = new DatabaseSync(database + '.local.db', { readOnly: true }), waiting = String(local.prepare('SELECT content FROM verdict_acts WHERE sent IS NOT NULL AND taken IS NULL ORDER BY sent DESC').get()!.content); local.close();
+  assert.equal(waiting.replace(/^compact(?:-([^:]+))?:/, '').split(':')[0], 'answers'); await look(); assert.equal(told().length, 4);
   assert.match(told()[3].content, /as if the user had said yes[^]*never covers creating or saving tasks, running evals, or anything you consider dangerous[^]*"answers":\[\{"question":"Update the docs\?","answer":"Yes\."\}\],"reason":"Tests are missing\."\}$/);
 });
 

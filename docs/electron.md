@@ -1307,11 +1307,11 @@ So does a task whose agent's last reply is too long for the judge to read whole.
 
 Questions about creating tasks are never answered: they become [suggested follow-ups](#suggested-follow-ups).
 
-The judge, a model, decides which questions these are. The agent is also told what the yes never covers.
+The judge, a model, decides which questions these are, and can be wrong. The agent is therefore also told what the yes never covers.
 
 **Accepted for you** on the task's page lists each question with its answer and time, while the agent works, once the task is
-Agent complete, and in the archive. The [judge log](#judge-log) has them too, with the message to the agent. Only what
-the agent was told is listed.
+Agent complete, and in the archive. It lists only what
+the agent was told. The [judge log](#judge-log) has the message to the agent.
 
 Each time counts as one of **Most send-backs**. Questions from before you turned it on stay yours. Turning it off takes back
 answers the agent has not got yet.
