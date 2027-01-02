@@ -98,14 +98,18 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   linked = [pr('pending', now + 5)]; assert.deepEqual(await judged(), []); assert.equal(known(1)!.held, true); linked = [pr('passing', now + 5)]; assert.deepEqual(await judged(), [[1, advice]]); linked = [];
   await tick(); assert.deepEqual([known(1)!.left, did], ['Judge is off', []], 'Nothing follows');
   // Turned on, Judge reads the stop itself before anything does.
-  turned = true; assert.equal(known(1)!.next!.judge, 'waits'); assert.deepEqual(await judged(), [[1, { ...normal, asked: undefined }]]); assert.deepEqual(did, []); await tick(); assert.deepEqual(did, [1]); turned = false;
+  turned = true; assert.equal(known(1)!.next!.judge, 'waits'); assert.deepEqual(await judged(), [[1, normal]]); assert.deepEqual(did, []); await tick(); assert.deepEqual(did, [1]); turned = false;
   agent(1); agent(2); assert.deepEqual(await judged(), [], 'Once'); assert.equal(known(1)!.missed, undefined);
+  // So it does for an interrupted agent, which it would not read by itself.
+  agent(1, false); assert.ok(request(1, true)); assert.deepEqual(await judged(), [[1, advice]]); turned = true; assert.deepEqual(await judged(), [[1, normal]]); turned = false; agent(1);
   // It can be taken back, and does nothing while Judge is off for all tasks.
   assert.ok(request(1, true)); asks = false; assert.deepEqual(await judged(), []); asks = true; assert.ok(request(1, false)); assert.equal(request(1, false), false); assert.deepEqual(await judged(), []);
   // With Judge on, for what it does not judge by itself: an interrupted agent, an edited task and a judge that gave up.
   agent(3, false); assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'interrupted'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual(did, [3], 'It is acted on');
   const { run, content } = LocalStore.openVerdicts(database, [3])[0]; assert.ok(LocalStore.finish(database, 3, run, content, [], () => true, true));
   on.text = 'Fix more'; assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'edited'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); assert.equal(LocalStore.openVerdicts(database, [3])[0].complete, false, 'Agent complete was about the task before the edit'); assert.equal(known(3)!.missed, undefined);
+  // A stop from a Pi that does not tell what the user types is never acted on.
+  agent(3); { const db = new DatabaseSync(database + '.local.db'); db.exec(`DELETE FROM verdict_acts WHERE run='run${runs}'`); db.close(); } assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual([did, known(3)!.left], [[], 'its session ran an older pi-note']);
   fails = true; agent(3); for (const wait of [0, 60_000, 300_000]) { pass(wait); assert.equal((await judged()).length, 1); } pass(3_600_000); assert.deepEqual(await judged(), []); assert.deepEqual([known(3)!.gaveUp, known(3)!.missed], [true, undefined]);
   fails = false; assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]], 'Three more tries');
   assert.ok(lines.some(line => /^Check of task 2 asked for by the user, for its verdict and follow-ups only$/.test(line)), lines.join('\n'));

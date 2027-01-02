@@ -238,7 +238,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
       const reason = `The judge reads at most ${MAX_READ.toLocaleString('en')} characters of pull requests and Markdown files, and these have more. Check them yourself.`;
       return save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
     }
-    const { runs } = LocalStore.settledRuns(database, id), tasks = read((store, note) => knownTasks(store, note, runs));
+    const { runs } = LocalStore.settledRuns(database, id, asked && run), tasks = read((store, note) => knownTasks(store, note, runs));
     if (!tasks) return { changed: false };
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });

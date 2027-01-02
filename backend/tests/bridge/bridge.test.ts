@@ -593,8 +593,14 @@ test('a check the user asked for with Judge off gives advice: follow-ups with an
   // After an edit it no longer counts, so its list is neither shown nor created. The next one keeps the choice.
   const done = () => call('transition', { id: number, revision: store.get(id).updated_at, state: 'in_progress', action: 'done' });
   store.edit(id, 'READ ONLY: review all of it', { expected_updated_at: store.get(id).updated_at }); const edited = await snapshot(); assert.deepEqual([edited.advised, edited.suggested], [undefined, undefined]); assert.equal((await done()).created, undefined);
-  store.transition(id, 'restore'); store.transition(id, 'start'); LocalStore.outdateVerdict(paths.database, 'one'); LocalStore.judgeAgain(paths.database, 'one', true); assert.ok((await judge('one', advice)).changed);
+  store.transition(id, 'restore'); store.transition(id, 'start'); const again = async (text: string) => { store.edit(id, text, { expected_updated_at: store.get(id).updated_at }); LocalStore.outdateVerdict(paths.database, 'one'); LocalStore.judgeAgain(paths.database, 'one', true); return judge('one', advice); };
+  const long = Array.from({ length: 11 }, (_, i) => join(root, `long${i}.md`)); for (const path of long) writeFileSync(path, 'x'.repeat(40_000));
+  const most = await again('READ ONLY: review ' + long.join(' ')); assert.deepEqual([most.changed, most.verdict, most.model], [true, 'needs_user', null]); assert.equal((await snapshot()).suggested, undefined, 'Too long to read, so nothing from before counts');
+  assert.ok((await again('READ ONLY: review all of it')).changed);
   assert.deepEqual((await done()).created.map((made: number) => store.get(BigInt(made)).text), [`Keep the queue\n\nIt is lost.\n\nFollow-up of #${id}: READ ONLY: review all of it`, `Show the time\n\nFollow-up of #${id}: READ ONLY: review all of it`]);
+  // A crash before anything was saved does not pass an earlier reply for the outcome.
+  store.transition(id, 'restore'); store.transition(id, 'start'); appendFileSync(file, said('assistant', 'stop', 'All is done.')); LocalStore.recordRun(paths.database, { id: 'two', task: number, file, started: at + 1000, finished: at + 999, usd: null });
+  { const db = new DatabaseSync(paths.database + '.local.db'); db.exec("UPDATE task_runs SET pid=0 WHERE id='two'"); db.close(); } assert.ok((await judge('two', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /Cut off before the agent wrote anything/);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

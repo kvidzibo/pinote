@@ -126,7 +126,8 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   await turn(); assert.deepEqual(stops(), [task.id], 'At once without a job');
   busy = true; await turn(); t.mock.timers.tick(5000); assert.deepEqual(stops(), [], 'The job still runs');
   busy = false; t.mock.timers.tick(500); assert.deepEqual(stops(), [task.id]);
-  await turn({ aborted: true }); assert.deepEqual(stops(), []);
+  await turn({ aborted: true }); assert.deepEqual(stops(), []); assert.equal(LocalStore.lastStop(database, task.id)!.touched, false);
+  client.editor.text = 'typed before that'; await turn({ aborted: true }); assert.equal(LocalStore.lastStop(database, task.id)!.touched, true); client.editor.text = '';
   busy = true; await turn();
   await fire('session_shutdown', { reason: 'reload' }); assert.deepEqual(stops(), []);
   await fire('session_start', { reason: 'reload' }); t.mock.timers.tick(500); assert.deepEqual(stops(), [], 'The job survives a reload');

@@ -254,9 +254,9 @@ export default function pinote(pi: ExtensionAPI): void {
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
     const { id, task, finished } = run; run = undefined;
-    if (!stopped) return;
-    writeLocal(`agent stop of task ${task}`, () => LocalStore.recordStop(database(), task, id, finished));
-    if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
+    if (stopped) writeLocal(`agent stop of task ${task}`, () => LocalStore.recordStop(database(), task, id, finished));
+    // Text already waiting in the editor counts for this stop too, also if the user interrupted it: they can have it judged.
+    if (ordinaryTask(ctx) === task && saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false);
   };
   /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
   const recordInput = (ctx: ExtensionContext, sent: boolean) => {

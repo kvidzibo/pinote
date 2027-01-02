@@ -246,9 +246,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       const { task, run, verdict } = item, note = read().get(task);
       if (!note || note.editing || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); record(run, { step: 'outdated', why: 'the task was edited or started again' }); continue; }
-      // Nothing may follow from it. Judge is on now, so it reads this stop as it would have without that.
-      if (item.advice && mayAct(note)) { LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: it was only asked for, and Judge is on now`); record(run, { step: 'outdated', why: 'it was only asked for, and Judge is on now' }); continue; }
-      if (item.complete || verdict === 'needs_user' || !mayAct(note)) continue;
+      // Nothing may follow from it. Judge is on now, so it reads this stop itself, also if the agent was interrupted.
+      if (item.advice && mayAct(note)) { LocalStore.requestJudge(database, task, now()); LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: it was only asked for, and Judge is on now`); record(run, { step: 'outdated', why: 'it was only asked for, and Judge is on now' }); continue; }
+      if (item.complete || item.untold || verdict === 'needs_user' || !mayAct(note)) continue;
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
       if (verdict === 'send_back') await sendBack(item, note);
@@ -321,6 +321,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (verdict === 'needs_user') return { left: 'you have to decide, answer or read something' };
     if (touched) return { left: 'you typed or sent something since' };
     if (!mayAct(note)) return { left: !own ? 'the judge cannot run now' : note.editing ? 'its text is being edited' : judgeable(note) ? 'Judge is off' : 'it is READ ONLY' };
+    if (item.untold) return { left: 'its session ran an older pi-note' };
     const held = (blocked.has(run) || unmerged.has(run)) && holds.get(run);
     if (verdict === 'send_back') {
       const left = notSent(item);

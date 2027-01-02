@@ -84,8 +84,8 @@ export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason
 export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'advice' | 'answers'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
- * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; compacting: boolean; complete: boolean; toRead: boolean; advice: boolean; answers?: Accepted[] };
+ * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. Nothing is done about `advice`, nor if it is `untold` whether the user typed something. */
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; compacting: boolean; complete: boolean; toRead: boolean; advice: boolean; untold: boolean; answers?: Accepted[] };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -136,8 +136,8 @@ const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WH
 /** The same for a task the user asked to have judged: also a run that was interrupted, and one whose verdict no longer counts for any reason. */
 const UNJUDGED_ASKED = `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished)) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=r.id AND v.outdated=0)`;
-/** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, and what it answers. */
-const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean; advice: boolean } => { const { diffs = {}, toRead, advice, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, advice: !!advice, ...(answers && { answers }) }; };
+/** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, whether the user may have typed unnoticed, and what it answers. */
+const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean; advice: boolean; untold: boolean } => { const { diffs = {}, toRead, advice, untold, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, advice: !!advice, untold: !!untold, ...(answers && { answers }) }; };
 const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 // A row in judge_done without a time in verdict_acts means Agent complete. The first newer writer creates that table.
@@ -349,9 +349,10 @@ export class LocalStore {
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
-        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(answers?.length && { answers }) }));
-        // An interrupted run has none. Nor has a stop recorded by a Pi that does not tell what the user types, which must stay so.
-        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) SELECT ?,?,'' WHERE NOT EXISTS (SELECT 1 FROM task_stops WHERE run=?)").run(run, task, run);
+        // A stop without a row in verdict_acts was recorded by a Pi that does not tell what the user types. An interrupted run has neither.
+        const untold = asked && !!store.db.prepare('SELECT 1 FROM task_stops WHERE run=? AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=task_stops.run)').get(run);
+        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
+        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
@@ -864,15 +865,15 @@ export class LocalStore {
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
-  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task.
-  static settledRuns(database: string, task: number) {
+  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task. `keep` is one to return also if it saved nothing before that.
+  static settledRuns(database: string, task: number, keep?: string) {
     const store = LocalStore.open(database);
     try {
       const last = store?.db.prepare('SELECT finished,report,previous FROM task_summaries WHERE task_id=?').get(task);
       const rows = store?.db.prepare('SELECT * FROM task_runs WHERE task_id=?').all(task) ?? [];
       return { reports: [last?.report, last?.previous], runs: rows.flatMap(row => {
-        const finished = LocalStore.runEnd(database, store!.db, row);
-        return finished == null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
+        const finished = LocalStore.runEnd(database, store!.db, row) ?? (row.id === keep && row.finished !== null ? Number(row.started) : null);
+        return finished === null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
           fresh: finished > Number(last?.finished ?? 0), interrupted: row.finished === null || row.pid === INTERRUPTED }];
       }) };
     } finally { store?.close(); }
