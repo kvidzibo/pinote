@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,7 +23,9 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   const piReply = (id: string, ago: number, output: number, provider = 'claude-bridge') => line({ type: 'message', id, timestamp: at(ago), message: { role: 'assistant', provider, model: 'claude-opus-5-6', usage: { input: 0, output, cacheRead: 0, cacheWrite: 0 } } });
   // One reply is logged once for each of its parts, and again in a resumed session.
   const log = join(claude, 'x.jsonl'); writeFileSync(log, reply('m1', 2 * HOUR, 200) + reply('m2', 10 * MINUTE, 100) + reply('m2', 10 * MINUTE, 100) + reply('m4', 9 * MINUTE, 50) + reply('m5', 8 * MINUTE, 50));
-  writeFileSync(join(claude, 'y.jsonl'), reply('m1', 2 * HOUR, 200) + line({ type: 'user', timestamp: at(HOUR), quotaLimits: { rateLimitType: 'five_hour', resetsAt: Math.round(now / 1000) - 7200 } }));
+  // A project folder can be a link.
+  const linked = join(root, 'linked'); mkdirSync(linked); symlinkSync(linked, join(root, 'claude/projects/b'));
+  writeFileSync(join(linked, 'y.jsonl'), reply('m1', 2 * HOUR, 200) + line({ type: 'user', timestamp: at(HOUR), quotaLimits: { rateLimitType: 'five_hour', resetsAt: Math.round(now / 1000) - 7200 } }));
   const file = join(sessions, '2026_one.jsonl'); writeFileSync(file, piReply('p1', 10 * MINUTE, 100));
   writeFileSync(join(children, '2026_child.jsonl'), piReply('p2', 9 * MINUTE, 50));
   LocalStore.openTask(paths.database, 'one', file, task);
