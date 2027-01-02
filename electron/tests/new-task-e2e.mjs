@@ -25,8 +25,8 @@ await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.ar
 await writeFile(join(bin,'pi'),'#!/bin/sh\nexit 1\n',{mode:0o700});
 const stateDir = join(env.XDG_DATA_HOME,'pinote/electron'), stateFile = join(stateDir,'state.json');
 await mkdir(stateDir,{recursive:true,mode:0o700});
-// A fixed size: the saved geometry disables the content-height fit.
-await writeFile(join(stateDir,'window.json'),JSON.stringify({width:880,height:700}));
+// A fixed size: the saved geometry disables the content-height fit. A provider that is on puts the usage gauge in the toolbar.
+await writeFile(join(stateDir,'window.json'),JSON.stringify({width:880,height:700,usageProviders:['Claude']}));
 // Missing until the first save.
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8').catch(() => '{}'));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
