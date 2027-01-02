@@ -86,7 +86,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge_check: { id, run: v => str(v, 128), checked: v => typeof v === 'boolean' }, judge_tick: { id, run: v => str(v, 128), suggestion: id, ticked: v => typeof v === 'boolean' },
-  request_changes: { id, revision, run: v => str(v, 128), message: agentText, ...launchOptions, piLaunch: actionOptions.piLaunch, command: v => command(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
+  request_changes: { id, revision, run: v => str(v, 128), message: agentText, asked: v => v === undefined || id(v), ...launchOptions, piLaunch: actionOptions.piLaunch, command: v => command(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   judge_merge: { id, revision, run: v => str(v, 128), url: v => str(v, 2048), head: v => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v) },
   judge_done: { id, revision, review: v => v === undefined || v === true, early: v => v === undefined || v === true, prs: v => v === undefined || Array.isArray(v) && v.length <= 512 && v.every(mergedPR), run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, merges: v => v === undefined || v === true, length: v => v === undefined || reasonLength(v), links: v => v === undefined || v === true, accepts: v => v === undefined || v === true, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
@@ -119,7 +119,7 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 const mergedPR = (v: unknown) => record(v) && Object.keys(v).every(key => ['url', 'merge', 'checks'].includes(key)) && str(v.url, 2048) &&
   (v.merge === undefined || str(v.merge, 64)) && [undefined, 'passed', 'failed', 'pending', 'none'].includes(v.checks as string | undefined);
 /** What the page asks for: the main process adds how to open a new session. */
-export const validChangesRequest = (v: unknown): v is ChangesRequest => exact(v, ['id', 'revision', 'run', 'message']) && id(v.id) && revision(v.revision) && str(v.run, 128) && agentText(v.message);
+export const validChangesRequest = (v: unknown): v is ChangesRequest => record(v) && exact(v, ['id', 'revision', 'run', 'message', ...(Object.hasOwn(v, 'asked') ? ['asked'] : [])]) && (v.asked === undefined || id(v.asked)) && id(v.id) && revision(v.revision) && str(v.run, 128) && agentText(v.message);
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string) => !['handshake','snapshot','completions','template_uses','tag_usage','command_history','judge_log','judge_try','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
@@ -442,7 +442,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
-    for (const ids of [result.generated, result.outdated, result.failed, result.unchecked, result.openTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
+    for (const ids of [result.generated, result.outdated, result.failed, result.unchecked, result.openTasks, result.untaken]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
       exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
@@ -465,6 +465,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         Array.isArray(done.prs) && done.prs.every(mergedPR) && Array.isArray(done.sent) && done.sent.every(sent => exact(sent, ['at','reason']) && count(sent.at) && str(sent.reason, 1000)) &&
         ['open','busy','closed','gone'].includes(String(done.session)) &&
         [done.followUps, done.next].every(tasks => list(tasks, outcomeTask))))) return false;
+    if (result.questions !== undefined && (!record(result.questions) || !Object.entries(result.questions).every(([key, asked]) => id(Number(key)) && String(Number(key)) === key &&
+      shaped(asked, { run: v => str(v, 128), session: v => ['open','busy','closed','gone'].includes(String(v)), resume: maybe(session), sent: maybe(v => v === true) })))) return false;
     if (result.followUps !== undefined && (!record(result.followUps) || !Object.entries(result.followUps).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, outcomeTask)))) return false;
     if (result.accepted !== undefined && (!record(result.accepted) || !Object.entries(result.accepted).every(([key, answers]) => id(Number(key)) && String(Number(key)) === key && list(answers, answer => shaped(answer, { at: count, ...acceptedAnswer }))))) return false;
     if (result.suggested !== undefined && (!record(result.suggested) || !Object.entries(result.suggested).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, task =>
@@ -481,7 +483,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'judge_merge') return result.changed ? result.merged === true && (result.commit === undefined || str(result.commit, 64)) : str(result.refused ?? result.waits);
   if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) && (result.created === undefined || list(result.created, id)) && (result.early === undefined || result.early === true) &&
     (result.next === undefined || Array.isArray(result.next) && result.next.every(task => exact(task, ['id','created_at']) && id(task.id) && str(task.created_at, 128)));
-  if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
+  if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.answer === undefined || result.answer === true) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   // The editor needs the event to keep its own field edit from showing as unread.

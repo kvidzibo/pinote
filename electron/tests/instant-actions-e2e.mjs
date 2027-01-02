@@ -182,6 +182,11 @@ try {
   assert.ok(await complete.evaluate(node => node === document.activeElement), 'A failed action keeps focus on its button');
   await complete.click(); await review.waitFor({state:'detached'}); await until(() => get(second.id).state === 'done', 'The task is completed');
 
+  // The focus is then in the new-task editor: while that is empty, Ctrl+Z takes the completion back. With text in it, it is about the text.
+  await row(second.id).getByRole('button',{name:/^Undo/}).waitFor(); await until(() => composer.evaluate(node => node === document.activeElement), 'The editor has the focus');
+  await page.keyboard.type('x'); await page.keyboard.press('Control+z'); await until(async () => await lines() === '', 'The text is undone'); assert.equal(get(second.id).state, 'done');
+  await page.keyboard.press('Control+z'); await until(() => get(second.id).state === 'in_progress', 'The completion is undone'); await settled(second.id);
+
   // Own tasks open on the same page. Starting one there keeps a draft that failed to save, still editable.
   const own = note('add','--json','--','Own task'); await row(own.id).locator('.task-title').click();
   const ownPage = page.getByRole('dialog',{name:`Task ${own.id}`,exact:true}), text = ownPage.getByRole('textbox',{name:'Task text',exact:true});
