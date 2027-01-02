@@ -207,7 +207,7 @@ mistakes in diffs, so this does not show how well the judge notices them. It doe
 not replace a review: two pull requests it found finished got small fixes later.
 
 All of this is from before the judge suggested follow-ups. The prompt for those was only measured with
-`--suggestions`, on made-up stops.
+`--suggestions`, on made-up stops. The prompt for Accept suggestions has not been measured yet.
 
 ## Run
 
@@ -227,12 +227,13 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
 | `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read |
+| `--accepts` | Off. Judges other made-up stops of that file with [Accept suggestions](../docs/electron.md#accept-suggestions) on: which questions the judge answers for the person, and which it must not |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
 without Pi.
 
-Only the cases of `--suggestions` are committed. The others hold real tasks, and Git ignores the file.
+Only the cases of `--suggestions` and `--accepts` are committed. The others hold real tasks, and Git ignores the file.
 The task, its Markdown files, its fields, its PRs' diffs and its conversation are sent to every chosen model.
 
 ```json
@@ -266,4 +267,5 @@ see any answer.
 | `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
 | `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
+| `accepted` | With `--accepts`, of all `send_back` verdicts: those that answer exactly the questions in `accepts`, which is none for questions left to the person |
 | `unusable` | No answer within 90 seconds, or not the JSON the prompt asks for |

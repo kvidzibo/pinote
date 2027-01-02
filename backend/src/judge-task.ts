@@ -16,7 +16,7 @@ import { NoteError, Store, type Id, type Note, type SuggestedTask } from './stor
 /** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
 /** `content` names the task text and fields that are judged. `merges`: Pinote may merge what is approved now; nothing else can be merged later. `links`: the follow-ups it suggests become a chain when they are created. */
-export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; length?: ReasonLength; links?: true; prs: JudgedPR[] }
+export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; length?: ReasonLength; links?: true; /** The user lets Pinote accept what the agent recommends. */ accepts?: true; prs: JudgedPR[] }
 /** `followUps`: the tasks it suggests. Nothing is saved when the task changed or its agent went on meanwhile, a pull request was `moved` from its judged commit or state, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; reason?: string; model?: string | null; thinking?: string | null; usd?: number | null; followUps?: Pick<SuggestedTask, 'id' | 'title' | 'ticked'>[]; moved?: true; failure?: string; retryAt?: number };
 /** How a judgement goes. `checked`: what the app itself found, before the model is asked. */
@@ -204,7 +204,7 @@ function sessions(database: string): string | undefined {
   try { privateDirectory(directory); return directory; }
   catch (error) { log('warning', `Judge sessions are not saved: ${(error as NodeJS.ErrnoException).code}`); }
 }
-export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, length, links, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
+export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, length, links, accepts, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
   if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
@@ -242,7 +242,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     if (!tasks) return { changed: false };
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
-    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
+    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
     const known = [...tasks.open, ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
     return save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {

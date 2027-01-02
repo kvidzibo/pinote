@@ -123,7 +123,7 @@ try {
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await merges.click({force:true});
     // What needs another choice first is out of sight until then.
-    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session'];
+    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Accept suggestions','Resume closed session'];
     for (const name of ['Start next chain step',...sends]) assert.equal(await act(name).count(),0,name); assert.equal(await act('Send agent back').isChecked(),false); await act('Send agent back').scrollIntoViewIfNeeded(); await shot('judge-actions-off');
     await ends('Done').press('Space'); for (const name of ['Start next chain step','Start next before review','Link follow-ups','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
     assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5');
@@ -133,7 +133,7 @@ try {
     await lifetime.fill('0'); await choose('example/org/astra','None'); assert.deepEqual([await lifetime.isVisible(),await lifetime.isDisabled(),await lifetime.inputValue()],[true,true,'60']);
     await choose('None','example/org/astra'); assert.ok(await lifetime.isEnabled());
     await ends('Continue anyway').check({force:true}); assert.deepEqual([await size.count(),await lifetime.isVisible()],[0,false]); await ends('Ask me').check({force:true}); await size.fill('80'); await ends('Short').press('Space'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
-    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeStartsEarly && state.judgeLinksFollowUps && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeStartsEarly && state.judgeLinksFollowUps && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeAccepts && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
     // One switch turns the judge off for all tasks and keeps what was chosen.
     assert.ok(await act('Judge').isChecked()); await act('Judge').press('Space'); await page.keyboard.press('Control+s');

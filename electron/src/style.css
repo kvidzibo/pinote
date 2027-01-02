@@ -1485,6 +1485,7 @@ span.change-note { display: block; }
 .judge-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .judge-facts dd > div + div { margin-top: 3px; }
 .follow-ups { margin-top: 10px; padding-top: 9px; border-top: 1px solid #414b5b; }
+.judge-card > h3 { margin: 0 0 6px; color: #f3f5f8; font-size: inherit; }
 .follow-ups h3 { margin: 0; color: #f3f5f8; font-size: inherit; }
 .follow-ups > p { margin: 3px 0 0; color: #b6bfce; }
 .panel .follow-up { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; margin-top: 10px; cursor: pointer; }

@@ -73,7 +73,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.137.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.138.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -319,6 +319,14 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, length: 'short', followUps: true, acceptsTasks: true })).changed); assert.match(readFileSync(asked, 'utf8'), /"reason": "at most 15 words, /, 'Also for an Electron that still sends the other two'); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
+  // What the agent recommends is accepted if the user allows it and the judge read its whole reply.
+  const reply = (text: string, at: number) => appendFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: text } }) + '\n'), accepted = { question: 'Update the docs?', answer: 'Yes.' };
+  answer(piSays(JSON.stringify({ reason: 'It asks.', verdict: 'send_back', to_read: false, follow_ups: [], answers: [accepted] })));
+  for (const [name, at, text, expected] of [['asks', 2100, 'Update the docs? Suggested: yes.', [accepted]], ['long', 2300, 'Update the docs? Suggested: yes.' + ' x'.repeat(13_000) + ' But that is dangerous.', undefined]] as const) {
+    reply(text, at + 50); run(name, at, at + 100); LocalStore.recordStop(paths.database, id, name); assert.equal((await judge(name, [], { accepts: true })).verdict, 'send_back');
+    assert.deepEqual(LocalStore.openVerdicts(paths.database, [id])[0].answers, expected, name); assert.equal(readFileSync(asked, 'utf8').includes('lets the app accept'), !!expected);
+  }
+
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
   { const { reason, ...rest } = await judge('two', [open]); assert.deepEqual(rest, { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null }); assert.match(reason, /characters/); }
@@ -420,19 +428,20 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   await new Promise(done => setTimeout(done, 2)); // In the same millisecond it would look older than the start.
   const follow = store.add_note('Later', { tag: 'work', origin: { session, related: id } }).id;
   LocalStore.openTask(paths.database, session, file, number);
+  const accepted = { question: 'Update the docs?', answer: 'Yes.' }, told = async (view: string) => (await call('snapshot', { view })).accepted?.[number]?.map(({ at, ...rest }: any) => (assert.ok(at > 0), rest));
   const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {}, ...(outcome === 'send_back' && { answers: [accepted] }) }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   // One that another commit outdated still counts.
-  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
-  assert.ok(LocalStore.takeSentBack(paths.database, number, file)); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
+  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one'); assert.equal(await told('active'), undefined, 'Its agent was not told yet');
+  assert.deepEqual(LocalStore.takeSentBack(paths.database, number, file)?.answers, [accepted]); assert.deepEqual(await told('active'), [accepted]); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
   assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);
   const archive = async () => (await call('snapshot', { view: 'archive' })).finishedTasks?.[number], unchecked = async () => (await call('snapshot', { view: 'active' })).unchecked;
   store.transition(next, 'start');
-  const shown = await archive();
+  const shown = await archive(); assert.deepEqual(await told('archive'), [accepted]);
   assert.deepEqual({ ...shown, sent: shown.sent.map((sent: any) => sent.reason) }, { run: 'two', reason: 'finished', model: 'x/large', thinking: 'low', usd: 0.02, verdicts: 2, checked: false, prs, sent: ['send_back'], session: 'open',
     followUps: [{ id: Number(follow), title: 'Later', state: 'active' }], next: [{ id: Number(next), title: 'Next', state: 'in_progress' }] });
   const check = (checked: boolean) => call('judge_check', { id: number, run: 'two', checked });
