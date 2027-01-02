@@ -4176,7 +4176,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   function toggle(open: boolean) {
     opened = open; update(task); redraw(task);
     // A low window has little room beside the box: what it is about stays in sight.
-    if (open) { text.focus(); box.closest('.panel')?.querySelector('.verdict-line')?.scrollIntoView({ block: 'nearest' }); }
+    if (open) { text.focus(); box.closest('.panel')?.querySelector('.verdict-line:not(.alerted)')?.scrollIntoView({ block: 'nearest' }); }
   }
   text.addEventListener('input', () => {
     if (shown && text.value) { (state.replies ??= {})[id] = { action: 'changes', text: text.value, about: about() }; saveSoon(); } else forget();
