@@ -8891,7 +8891,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     // Without that part of the page, a failed try is with the others.
     const above = new Set(current.map(({ now, entry }) => now.id ?? (wanted ? undefined : entry?.id)));
     // A recent try without an end may have got one since: it is not shown as cut off until the log is read again.
-    const past = (entries ?? []).filter(({ id, started, ended }) => !above.has(id) && (ended !== null || !stale || started < performance.timeOrigin)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
+    const past = (entries ?? []).filter(({ id, started, ended }) => !above.has(id) && (ended !== null || !stale && !loading || started < performance.timeOrigin)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
     const found = (row: Row) => {
       if (!query) return true;
       const { title, tag } = taskOf(row), { entry } = row;

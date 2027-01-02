@@ -63,7 +63,8 @@ const resize = async (width, height) => {
   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
 };
 /** The left edges and widths of what the rows of started tasks show. */
-const places = item => page.locator('#checklist .task-row.progress').evaluateAll((rows,item)=>rows.flatMap(row=>[...row.querySelectorAll(item)].filter(node=>node.getClientRects().length).map(node=>{ const { left, width } = node.getBoundingClientRect(); return [Math.round(left*10)/10,Math.round(width)]; })),item);
+// In one step: `evaluateAll` measures after it has found the rows, and one drawn again in between has no size.
+const places = item => page.evaluate(item=>[...document.querySelectorAll('#checklist .task-row.progress')].flatMap(row=>[...row.querySelectorAll(item)].filter(node=>node.getClientRects().length).map(node=>{ const { left, width } = node.getBoundingClientRect(); return [Math.round(left*10)/10,Math.round(width)]; })),item);
 const aligned = async (item, count) => { const all = await places(item); assert.equal(all.length,count,item); assert.equal(new Set(all.map(([left])=>left)).size,1,`${item} begins in one column: ${JSON.stringify(all)}`); return all; };
 try {
   await launch(); await row(plain).locator('[data-row-element="judge"]').waitFor(); await row(works).locator('[data-status="work"]').waitFor();
