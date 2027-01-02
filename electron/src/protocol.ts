@@ -580,7 +580,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export const CHANGES = -1;
 /** Older versions also saved answers to an assigned agent, as `reply`. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
-export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'usage', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand; launchJudge?: true };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
@@ -799,6 +799,9 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
+/** Whose usage can be read and shown. None is, until it is turned on. */
+export const USAGE_PROVIDERS = ['Claude', 'Codex'] as const;
+export type UsageProvider = typeof USAGE_PROVIDERS[number];
 /** When the selected limit shows at the top of the window. The first is the default. */
 export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
 export type LimitStrip = typeof LIMIT_STRIPS[number];
@@ -817,7 +820,13 @@ export function limitContent(value: unknown): LimitContent | null {
   if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !validLimitMinutes(minutes)) return null;
   return { show: LIMIT_PARTS.filter(part => show.includes(part)), models: models!, minutes: minutes! };
 }
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; limitContent: LimitContent; current: { x: number; y: number; width: number; height: number } };
+/** Kept in window.json under these names. */
+export type UsageSettings = { usageProviders: UsageProvider[]; limitStrip: LimitStrip; limitContent: LimitContent };
+export const DEFAULT_USAGE_SETTINGS: UsageSettings = { usageProviders: [], limitStrip: 'red', limitContent: DEFAULT_LIMIT_CONTENT };
+/** The providers in order, or null when they are invalid. */
+export const usageProviders = (value: unknown): UsageProvider[] | null =>
+  Array.isArray(value) && value.every(provider => USAGE_PROVIDERS.includes(provider)) ? USAGE_PROVIDERS.filter(provider => value.includes(provider)) : null;
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -850,7 +859,7 @@ export type PiPrompt = { name: string; hint: string };
 export type PinoteApi = BackendApi & {
   piPromptNames(): Promise<string[]>;
   piPrompts(): Promise<PiPrompt[]>;
-  usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;
+  usage(provider: UsageProvider): Promise<Result<ClaudeUsage | Usage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */
   rememberPrompts(names: string[]): Promise<void>;
@@ -882,7 +891,8 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip, limitContent: LimitContent): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
+  usageSettings(): Promise<UsageSettings>; saveUsageSettings(settings: UsageSettings): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */

@@ -18,5 +18,6 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
   'window/Sort tasks': { changed: 'In-progress tasks now have their own order. By status was Your turn first, and follows the order of Actions → Status.' },
-  'window/Usage limit shows': { changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
+  'usage/Usage limit': { was: 'window/Usage limit', changed: 'Moved here from Window. It shows once a provider above is on.' },
+  'usage/Usage limit shows': { was: 'window/Usage limit shows', changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
 };
