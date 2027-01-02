@@ -7,7 +7,7 @@ import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import type { FollowUp, KnownTasks, ReasonLength, Spec, Verdict, Work } from '../backend/src/judge.ts';
-import { accepting, cases as suggesting } from './judge-cases.ts';
+import { accepting, advising, cases as suggesting } from './judge-cases.ts';
 import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
 type Answer = Verdict['verdict'];
@@ -25,7 +25,7 @@ interface Case {
   next: string;
   /** The right verdict first, then others that are also defensible. */
   expected: Answer[];
-  /** What a finished verdict has to suggest, and must not, as regular expressions on the title and text that ignore case. Without `suggests`, others do not matter. */
+  /** What a finished verdict, or with --advice any right one, has to suggest, and must not, as regular expressions on the title and text that ignore case. Without `suggests`, others do not matter. */
   suggests?: { about: string; important?: boolean }[];
   without?: string[];
   /** Whether a finished verdict has to say that there is something to read. */
@@ -33,11 +33,11 @@ interface Case {
   /** What it has to accept if the person allows it, each in one question or its answer, as regular expressions that ignore case. Nothing else may be. */
   accepts?: string[];
 }
-/** A case without a session: `live` writes one. */
-export type MadeUp = Omit<Case, 'runs'> & { turns: ['person' | 'agent', string][] };
+/** A case without a session: `live` writes one. `progress` is what the agent wrote before it was cut off. */
+export type MadeUp = Omit<Case, 'runs'> & { turns: ['person' | 'agent' | 'progress', string][] };
 interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; followUps?: FollowUp[]; toRead?: true; answers?: Verdict['answers']; error?: string; seconds: number; cost: number; costKnown: boolean }
 /** Settings of the judge that change its prompt. */
-interface Asks { length?: ReasonLength; accepts?: true }
+interface Asks { length?: ReasonLength; accepts?: true; asked?: true; advice?: true }
 type Reply = Pick<Run, 'verdict' | 'reason' | 'followUps' | 'toRead' | 'answers' | 'error' | 'seconds'>;
 
 /** Child process: runs one version's real judge(). */
@@ -65,9 +65,9 @@ async function run(root: string, version: string, bin: string, { model, thinking
   return { ...result, entries: session.entries };
 }
 
-/** How the suggestions of a finished verdict compare with the truth. Nothing for any other. */
-function compare({ expected, suggests, without = [] }: Case, { verdict, followUps = [] }: Run) {
-  if (verdict !== 'finished' || !expected.includes('finished') || !suggests && !without.length) return;
+/** How the suggestions of a finished verdict, or of any right one that came with some, compare with the truth. Nothing for any other. */
+function compare({ expected, suggests, without = [] }: Case, { verdict, followUps = [] }: Run, advice = false) {
+  if (!verdict || !advice && verdict !== 'finished' || !expected.includes(verdict) || !suggests && !without.length) return;
   const found = (about: string) => followUps.find(({ title, text }) => [title, `${title}\n${text}`].some(part => new RegExp(about, 'i').test(part))), pairs = (suggests ?? []).map(item => ({ ...item, got: found(item.about) }));
   return { wanted: pairs.length, missed: pairs.filter(({ got }) => !got).map(({ about }) => about), rated: pairs.filter(({ got, important }) => got && important !== undefined).length, misrated: pairs.filter(({ got, important }) => got && important !== undefined && got.important !== important).map(({ got }) => got!.title),
     unwanted: followUps.filter(({ title, text }) => without.some(about => [title, text].some(part => new RegExp(about, 'i').test(part))) || suggests && !pairs.some(({ got }) => got?.title === title)).map(({ title }) => title) };
@@ -79,8 +79,8 @@ function accepted({ accepts }: Case, { verdict, answers = [] }: Run) {
   return answers.length === accepts.length && accepts.every(pattern => answers.some(item => about(pattern, item))) && answers.every(item => accepts.some(pattern => about(pattern, item)));
 }
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
-function summarize(cases: Case[], runs: Run[]) {
-  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict), compared: compare(item, row), accepted: accepted(item, row), misread: item.toRead === undefined || row.verdict !== 'finished' ? undefined : item.toRead !== !!row.toRead }] : []; });
+function summarize(cases: Case[], runs: Run[], advice = false) {
+  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict), compared: compare(item, row, advice), accepted: accepted(item, row), misread: item.toRead === undefined || row.verdict !== 'finished' ? undefined : item.toRead !== !!row.toRead }] : []; });
   const settings = Object.fromEntries(Object.entries(Object.groupBy(rows, label)).map(([name, own = []]) => {
     const read = own.filter(({ misread }) => misread !== undefined);
     const answered = own.filter(({ accepted }) => accepted !== undefined), times = own.map(({ seconds }) => seconds);
@@ -114,10 +114,10 @@ const BEGUN = Date.UTC(2026, 0, 1);
 /** A made-up case, as if its session were in this folder. */
 const withSession = (dir: string, { turns, ...item }: MadeUp): Case => ({ ...item, runs: [{ file: join(dir, item.name + '.jsonl'), started: BEGUN - 1000, finished: BEGUN + turns.length * 60_000 }] });
 function writeSession(dir: string, { name, turns }: MadeUp) {
-  writeFileSync(join(dir, name + '.jsonl'), turns.map(([from, text], i) => JSON.stringify({ type: 'message', timestamp: new Date(BEGUN + i * 60_000).toISOString(), message: { role: from === 'person' ? 'user' : 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' } }) + '\n').join(''));
+  writeFileSync(join(dir, name + '.jsonl'), turns.map(([from, text], i) => JSON.stringify({ type: 'message', timestamp: new Date(BEGUN + i * 60_000).toISOString(), message: { role: from === 'person' ? 'user' : 'assistant', content: [{ type: 'text', text }], stopReason: from === 'progress' ? 'toolUse' : 'stop' } }) + '\n').join(''));
 }
 async function live(out: string, options: LiveOptions, file: string | undefined, extensions: Record<string, string>, asks: Asks) {
-  const madeUp = asks.accepts ? accepting : suggesting, dir = join(out, 'made-up'), cases: Case[] = file ? JSON.parse(read(file)) : madeUp.map(item => withSession(dir, item)), found = mistakes(cases);
+  const madeUp = asks.advice ? advising : asks.accepts ? accepting : suggesting, dir = join(out, 'made-up'), cases: Case[] = file ? JSON.parse(read(file)) : madeUp.map(item => withSession(dir, item)), found = mistakes(cases);
   if (found.length) throw new Error(found.join('\n'));
   const plan = prepare(out, options, cases, { extensions, asks }), spending = budget(spent(out), plan.cap);
   if (!file) { mkdirSync(dir, { recursive: true }); for (const item of madeUp) writeSession(dir, item); }
@@ -134,8 +134,8 @@ async function live(out: string, options: LiveOptions, file: string | undefined,
   });
 }
 function score(out: string) {
-  const { cases }: Plan<Case> = JSON.parse(read(join(out, 'plan.json')));
-  const scores = summarize(cases, globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run => JSON.parse(read(join(out, file))))), total = spent(out);
+  const { cases, asks }: Plan<Case> & { asks?: Asks } = JSON.parse(read(join(out, 'plan.json')));
+  const scores = summarize(cases, globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run => JSON.parse(read(join(out, file)))), asks?.advice), total = spent(out);
   console.table(scores.settings);
   for (const { case: name, setting, next, expected, verdict, fine, reason } of scores.differences) console.log(`${name} ${setting}: ${verdict}, expected ${expected}${fine ? ' (defensible)' : ''}, then ${next}. ${reason}`);
   for (const { case: name, setting, missed, misrated, unwanted } of scores.suggestions) console.log(`${name} ${setting}: ${[missed.length && `did not suggest ${missed.join(', ')}`, misrated.length && `wrong importance: ${misrated.join(', ')}`, unwanted.length && `should not suggest: ${unwanted.join(', ')}`].filter(Boolean).join('; ')}`);
@@ -172,17 +172,18 @@ async function fixtures() {
     const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
     check('something to read', isDeepStrictEqual(Object.values(summarize([{ ...item, toRead: true }], [good, { ...good, toRead: true }, { ...good, verdict: 'needs_user' }]).settings)[0]['to read' as never], '1/2'));
+    check('suggestions with any verdict', summarize([{ ...truth, expected: ['needs_user'] }], [{ ...good, verdict: 'needs_user' }], true).suggestions.length === 1);
     const reply = { question: 'Fix invoices?', answer: 'Yes.' }, back = { ...good, verdict: 'send_back' as const };
     check('what the judge accepts', isDeepStrictEqual(Object.values(summarize([{ ...item, expected: ['send_back'], accepts: ['invoice', 'yes'] }, { ...item, name: 'none', accepts: [] }], [{ ...back, answers: [reply, { question: 'Merge docs?', answer: 'Yes.' }] }, { ...back, answers: [reply, { question: 'Create a task?', answer: 'No.' }] }, back, good, { ...back, case: 'none' }, { ...back, case: 'none', answers: [reply] }]).settings)[0]['accepted' as never], '2/5'));
     check('what a case rules out, in a description', Object.values(summarize([{ ...item, without: ['^run curl'] }], [{ ...good, followUps: [{ title: 'Tidy up', text: 'Run curl now.', important: true }] }]).settings)[0].unwanted === 1);
-    const made = [...suggesting, ...accepting].map(item => withSession(dir, item)); check('made-up cases', !mistakes(made).length && made.every(({ suggests = [], without = [], accepts = [] }) => [...suggests.map(({ about }) => about), ...without, ...accepts].every(about => new RegExp(about))), mistakes(made));
+    const made = [...suggesting, ...accepting, ...advising].map(item => withSession(dir, item)); check('made-up cases', !mistakes(made).length && made.every(({ suggests = [], without = [], accepts = [] }) => [...suggests.map(({ about }) => about), ...without, ...accepts].every(about => new RegExp(about))), mistakes(made));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' }, models: { type: 'string', default: 'openai-codex/gpt-6.1-terra:low' },
-  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, suggestions: { type: 'boolean', default: false }, accepts: { type: 'boolean', default: false },
+  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, suggestions: { type: 'boolean', default: false }, accepts: { type: 'boolean', default: false }, advice: { type: 'boolean', default: false },
   cases: { type: 'string' }, reps: { type: 'string', default: '1' }, cap: { type: 'string', default: '3' }, parallel: { type: 'string', default: '2' },
 } });
 // Results hold private conversations.
@@ -193,7 +194,7 @@ else if ((mode === 'live' || mode === 'score') && values.out) {
   const { out, close } = openOut(values.out);
   const length = values['reason-length'];
   if (!['short', 'medium', 'long'].includes(length)) throw new Error('Use --reason-length short, medium or long.');
-  if (mode === 'live') await live(out, values, values.suggestions || values.accepts ? undefined : resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), ...(values.accepts && { accepts: true }) });
+  if (mode === 'live') await live(out, values, values.suggestions || values.accepts || values.advice ? undefined : resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), ...(values.accepts && { accepts: true }), ...(values.advice && { asked: true, advice: true }) });
   score(out);
   close();
 } else throw new Error('Usage: node eval/judge.ts fixtures | live --out DIR [options] | score --out DIR');

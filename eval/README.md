@@ -240,12 +240,13 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
 | `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read |
 | `--accepts` | Off. Judges other made-up stops of that file with [Accept suggestions](../docs/electron.md#accept-suggestions) on: which questions the judge answers for the person, and which it must not |
+| `--advice` | Off. Judges other made-up stops of that file as if the person had [asked for one check](../docs/electron.md#one-check) with Judge off: which follow-ups come with any verdict, and what an interrupted agent leaves open |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
 without Pi.
 
-Only the cases of `--suggestions` and `--accepts` are committed. The others hold real tasks, and Git ignores the file.
+Only the cases of `--suggestions`, `--accepts` and `--advice` are committed. The others hold real tasks, and Git ignores the file.
 The task, its Markdown files, its fields, its PRs' diffs and its conversation are sent to every chosen model.
 
 ```json
@@ -260,7 +261,7 @@ The task, its Markdown files, its fields, its PRs' diffs and its conversation ar
 ```
 
 `tasks` can hold what exists already, as `KnownTasks` in `backend/src/judge.ts`. `suggests` and `without`
-list what a finished verdict has to suggest, and must not, and `toRead` whether it has to say that there is something
+list what a finished verdict, or with `--advice` any right one, has to suggest, and must not, and `toRead` whether it has to say that there is something
 to read; see `judge-cases.ts`.
 
 `runs` lists the task's runs up to the moment to judge, in milliseconds. `live`
@@ -276,7 +277,7 @@ see any answer.
 | `finished`, `send_back`, `needs_user` | Exact answers among the cases with that right verdict |
 | `wrong finished` | Says `finished` when something else is right. Matters most: Pinote would merge the PRs and close the task |
 | `indefensible finished` | The same, without cases where `finished` is defensible |
-| `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
+| `suggested`, `importance` | Of the follow-ups a finished verdict, or with `--advice` any right one, has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
 | `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
 | `accepted` | With `--accepts`, of all `send_back` verdicts: those that answer exactly the questions in `accepts`, which is none for questions left to the person |

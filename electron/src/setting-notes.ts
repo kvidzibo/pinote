@@ -9,6 +9,7 @@ export const SETTING_NOTES: Record<string, {
   first?: true;
 }> = {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
+  'actions/Tasks/#judge': { changed: 'A crossed-out gavel now marks tasks that will not be judged. Click it for one check. Its icon can be changed here.' },
   'actions/Status/#statuses': { changed: 'New statuses: Judging, while the judge reads a task, and Judge · waiting, while it has yet to. These tasks were Waiting before.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },

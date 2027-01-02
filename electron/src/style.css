@@ -836,12 +836,15 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .verdict.send_back { --verdict-icon: var(--icon-judge-send_back, url(icons/lucide-undo-2.svg)); }
 .verdict.needs_user { --verdict-icon: var(--icon-judge-needs_user, url(icons/lucide-message-circle-question-mark.svg)); }
 .verdict.planned { --verdict-icon: var(--icon-judge-planned, url(icons/lucide-gavel.svg)); }
+.verdict.off { --verdict-icon: var(--icon-judge-off, url(icons/lucide-gavel-off.svg)); }
 .verdict.finished { color: #a0efda; }
 .verdict.send_back { color: #ffd399; }
 .verdict.needs_user { color: #8adafa; }
-:is(.verdict, .judge-mark).planned { color: #c0c9da; }
+:is(.verdict, .judge-mark):is(.planned, .off) { color: #c0c9da; }
 .verdict.outdated { opacity: .45; }
 .judge-mark { display: inline-flex; flex: none; align-items: center; gap: 5px; margin-inline: 6px; font-size: 11px; white-space: nowrap; }
+/* As wide as the gavel that is no button. */
+button.judge-mark { min-width: 0; margin: 0; padding: 4px 5px; }
 .judge-mark .verdict { margin: 0; }
 .judge-slot { display: flex; } .judge-slot:empty { display: none; } .judge-slot .verdict { margin: 0; }
 .verdict-line { display: flex; align-items: flex-start; gap: 6px; color: #b2bfd3; }

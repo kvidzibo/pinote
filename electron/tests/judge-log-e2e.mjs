@@ -1,4 +1,5 @@
 // The judge log: a judgement followed live from its first thought to its verdict, what the judge got, earlier verdicts and tries, and the ways to the page.
+// And a check the user asks for with a click on the crossed-out gavel.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,6 +33,10 @@ const gate = name => { while (!fs.existsSync(join(root,name))) Atomics.wait(new 
 const part = (type, delta) => say({ type:'message_update', assistantMessageEvent:{ type, delta } });
 fs.appendFileSync(file, JSON.stringify({ type:'session', version:3, id }) + '\\n'); say({ type:'session', version:3, id });
 save({ role:'system', content:'', sections:{ preamble:args[args.indexOf('--system-prompt')+1] } }); save({ role:'user', content:[{ type:'text', text:input }] });
+if (/"task": ?"READ ONLY/.test(input)) {
+  const tasks = [['Keep a webhook whose retry fails during a restart',true],['Stop retrying after a 410 response',true],['Show the next retry time',false]].map(([title,important]) => ({ title, text:'The review says why.', important }));
+  say({ type:'message_end', message:{ role:'assistant', stopReason:'stop', usage:{ cost:{ total:0.01 } }, content:[{ type:'text', text:JSON.stringify({ reason:'Nothing is left but to read the review.', verdict:'finished', to_read:true, follow_ups:tasks }) }] } }); process.exit(0);
+}
 if (input.includes('Rotate')) process.exit(1);
 say({ type:'message_start', message:{ role:'assistant' } });
 gate('think'); part('thinking_start'); part('thinking_delta','The task asks for a progress bar. '); gate('think-more'); part('thinking_delta','The agent says that it is there.');
@@ -149,6 +154,24 @@ try {
   await log.getByRole('button',{name:'Choose the judge model…',exact:true}).click(); await toggle.waitFor(); await until(()=>toggle.isEnabled(),'The settings load'); await shot('judge-strip-setting');
   await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor({state:'hidden'}); await until(async()=>(await saved()).judgeStatusHidden===true,'Off is saved');
   await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor(); await until(async()=>!('judgeStatusHidden' in await saved()),'On is not');
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'}); await until(async()=>{ if (!await page.locator('.review-page, .aux-page').count()) return true; await page.keyboard.press('Escape'); },'Every page closes');
+  // A READ ONLY task is not judged, until a click asks for one check. Before its agent stops, that can be taken back.
+  const audit = started('READ ONLY: review how webhooks are retried\n\n- what can get lost?','docs'), own = page.locator(`.task-row[data-id="${audit}"]`), gavel = own.locator('button[data-row-element="judge"]'), mark = text => until(async()=>await gavel.count()===1 && await gavel.getAttribute('title')===text,`The gavel says ${text}`);
+  const never = 'Will not be judged: it is READ ONLY\nClick to judge it once its agent stops, for its verdict and follow-ups only';
+  await mark(never); const idle = started('Judged as always','docs'), plain = page.locator(`.task-row[data-id="${idle}"] .verdict.planned`); await plain.waitFor();
+  assert.equal((await gavel.boundingBox()).width,await plain.evaluate(node=>node.getBoundingClientRect().width+parseFloat(getComputedStyle(node).marginLeft)+parseFloat(getComputedStyle(node).marginRight)),'As wide as the gavel'); await shot('judge-mark-before');
+  await gavel.click(); await mark('Will be judged once its agent stops, as you asked\nClick to cancel'); assert.ok(await gavel.evaluate(node=>node===document.activeElement),'The focus stays'); await gavel.click(); await mark(never);
+  await writeFile(join(root,audit+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The review. I suggest three tasks.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(Date.now()-1000+i).toISOString(),message})).join('\n')+'\n'); stop('audit',audit,Date.now());
+  await mark('Not judged: it is READ ONLY\nClick to judge it now, for its verdict and follow-ups only'); await shot('judge-mark'); await own.locator('.task-title').click();
+  const sheet = page.locator('.review-page'), card = sheet.locator('.judge-card'), complete = text => sheet.getByRole('button',{name:`Complete${text}`,exact:true}); await complete('').waitFor(); await shot('judge-mark-page');
+  await sheet.getByRole('button',{name:/^Task \d+: Not judged: it is READ ONLY/}).click(); await card.getByText('Suggested follow-ups').waitFor(); await complete(' + 2 tasks').waitFor();
+  assert.match(await card.textContent(),/^Judge: Finished\. Nothing is left but to read the review\.Suggested follow-upsThe judge ticked the important ones\. Completing the task creates what is ticked\./); await shot('judge-advice-page');
+  await card.getByRole('checkbox',{name:/^Stop retrying/}).uncheck(); await complete(' + 1 task').waitFor(); await page.keyboard.press('Escape'); await sheet.waitFor({state:'detached'});
+  // The verdict is used for nothing but this. The task waits for the user, who creates the ticked ones with it.
+  await until(async()=>await own.locator('.task-reason').textContent()==='Finished. Nothing is left but to read the review.','The line has the verdict'); assert.equal(await gavel.count(),0); await own.locator('.task-status[data-status=turn]').waitFor(); await shot('judge-advice');
+  await page.waitForTimeout(5500); assert.equal(find(audit).state,'in_progress','Pinote does not complete it');
+  await own.getByRole('checkbox',{name:`Task ${audit}: Complete + 1 task; right-click reset`,exact:true}).click(); await page.locator('.task-row',{hasText:'Keep a webhook whose retry'}).waitFor(); assert.equal(await page.locator('.task-row',{hasText:/Stop retrying|Show the next retry/}).count(),0);
+  assert.match(await readFile(join(env.XDG_STATE_HOME,'pinote/electron',(await readdir(join(env.XDG_STATE_HOME,'pinote/electron')))[0],'app.log'),'utf8'),new RegExp(`Check of task ${audit} asked for by the user, for its verdict and follow-ups only`));
   const written = await readFile(join(env.XDG_STATE_HOME,'pinote/electron',(await readdir(join(env.XDG_STATE_HOME,'pinote/electron')))[0],'app.log'),'utf8') + await readFile(join(env.XDG_STATE_HOME,'pinote/app.log'),'utf8');
   for (const text of ['progress bar','The bar is']) assert.ok(!written.includes(text),'No conversation in the log');
   assert.deepEqual(errors,[]); passed = true;

@@ -74,6 +74,41 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   LocalStore.outdateVerdict(database, 'run1'); assert.equal(await count(), 0, 'The task was edited');
 });
 
+test('the user can ask for one check of any task, and only one with Judge on is acted on', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'), notes = new DatabaseSync(database); t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
+  notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,state); INSERT INTO notes VALUES(1,'in_progress'),(2,'in_progress'),(3,'in_progress'),(4,'active')");
+  const task = (id: number, text: string): JudgeTask => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text, agent_notes: {} }), off = task(1, 'Fix'), read = task(2, 'READ ONLY: why?'), on = task(3, 'Fix');
+  let now = Date.now(), linked: LinkedPR[] = [], fails = false, asks = true, runs = 0; const asked: JudgeRequest[] = [], did: unknown[] = [], lines: string[] = [];
+  t.mock.timers.enable({ apis: ['Date'], now }); const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
+  const runner: JudgeRunner = { ...idle, database, settings: () => ({ model: 'bridge/large', mergesSince: 0, sendsSince: 0, accepts: true, asks, on: ({ id }) => id !== 1 }), tasks: () => [off, read, on], prs: ({ id }) => id === 1 ? linked : [], recheck() {}, log: line => lines.push(line), now: () => now,
+    complete: async ({ id }) => { did.push(id); return { changed: false, id }; }, judge: async request => { asked.push(request); assert.ok(validParams('judge', request)); return fails ? { changed: false, failure: 'Broken.' }
+      : { changed: LocalStore.recordVerdict(database, request.id, request.run, { verdict: 'finished', reason: 'Done.', model: 'x', thinking: null, usd: 0, commits: {}, advice: request.advice }, request.content, undefined, request.asked), verdict: 'finished', reason: 'Done.' }; } };
+  let { tick, request, outlook, upcoming } = judgeRunner(runner);
+  /** An agent works and stops, or is interrupted. */
+  const agent = (id: number, stops = true) => { pass(10); const run = 'run' + ++runs; LocalStore.recordRun(database, { id: run, task: id, file: 'x', started: now - 5, finished: now, usd: null }); if (stops) LocalStore.recordStop(database, id, run); pass(10); };
+  const judged = async () => { asked.length = did.length = 0; await tick(); return asked.map(({ id, asked, advice, merges, accepts }) => [id, { asked, advice, merges, accepts }]); }, known = (id: number) => outlook().find(row => row.task === id);
+  const advice = { asked: true, advice: true, merges: undefined, accepts: undefined }, normal = { asked: true, advice: undefined, merges: true, accepts: true };
+
+  // Nothing is judged without that. A request waits for the stop, also over a restart, and is used up by its verdict.
+  agent(1); agent(2); assert.deepEqual(await judged(), []); assert.ok(request(4, true)); assert.deepEqual(outlook().at(0), { task: 4, asked: true }, 'Not started yet');
+  LocalStore.recordRun(database, { id: 'works', task: 1, file: 'x', started: now, finished: null, usd: null }); assert.ok(request(1, true)); assert.ok(request(2, true)); assert.deepEqual([known(1)!.asked, known(1)!.stopped], [true, undefined]);
+  assert.deepEqual(upcoming().map(({ task, state, steps }) => [task, state, steps.map(({ step }) => step)]), [[2, 'next', ['asked']]]); ({ tick, request, outlook, upcoming } = judgeRunner(runner));
+  assert.deepEqual(await judged(), [[2, advice]]); assert.deepEqual(known(2)!.left, 'it is READ ONLY'); assert.equal(known(2)!.asked, undefined); assert.equal(request(2, true), false, 'It has its verdict');
+  pass(10); LocalStore.recordRun(database, { id: 'works', task: 1, file: 'x', started: now - 5, finished: now, usd: null }); LocalStore.recordStop(database, 1, 'works', now);
+  linked = [pr('pending', now + 5)]; assert.deepEqual(await judged(), []); assert.equal(known(1)!.held, true); linked = [pr('passing', now + 5)]; assert.deepEqual(await judged(), [[1, advice]]); linked = [];
+  await tick(); assert.deepEqual([known(1)!.left, did], ['Judge is off', []], 'Nothing follows'); agent(1); agent(2); assert.deepEqual(await judged(), [], 'Once'); assert.equal(known(1)!.missed, undefined);
+  // It can be taken back, and does nothing while Judge is off for all tasks.
+  assert.ok(request(1, true)); asks = false; assert.deepEqual(await judged(), []); asks = true; assert.ok(request(1, false)); assert.equal(request(1, false), false); assert.deepEqual(await judged(), []);
+  // With Judge on, for what it does not judge by itself: an interrupted agent, an edited task and a judge that gave up.
+  agent(3, false); assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'interrupted'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual(did, [3], 'It is acted on');
+  on.text = 'Fix more'; assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'edited'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); assert.equal(known(3)!.missed, undefined);
+  fails = true; agent(3); for (const wait of [0, 60_000, 300_000]) { pass(wait); assert.equal((await judged()).length, 1); } pass(3_600_000); assert.deepEqual(await judged(), []); assert.deepEqual([known(3)!.gaveUp, known(3)!.missed], [true, undefined]);
+  fails = false; assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]], 'Three more tries');
+  assert.ok(lines.some(line => /^Check of task 2 asked for by the user, for its verdict and follow-ups only$/.test(line)), lines.join('\n'));
+  // One that is done does not need it any more, also if it is restored.
+  assert.ok(request(1, true)); pass(10); notes.prepare("INSERT INTO events VALUES(1,'done',?)").run(new Date(now).toISOString()); assert.deepEqual([...LocalStore.judgeRequests(database).keys()], [4]);
+});
+
 test('the judge log keeps every try with what led to it and followed, and tells what is judged now or next', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
   let now = Date.now(), linked = [pr('pending', now)], failing = true; const tasks: JudgeTask[] = [1, 2].map(id => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} })), lines: string[] = [], live: (string | undefined)[] = [];

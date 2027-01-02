@@ -699,7 +699,8 @@ Agents can [add tasks and report on them](usage.md#agent-created-tasks).
   - **Agent origin** is the robot of a task an agent created. With it and **Status** hidden you can still click the task
     title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
-  - **Judge** shows a gavel for tasks that [will be judged](#judge), until their agent stops.
+  - **Judge** shows a gavel for tasks that [will be judged](#judge), until their agent stops, and a crossed-out one for
+    tasks that will not. Click that one for [one check](#one-check).
     **Marked** rows never show it. The task page shows it too, and the verdict.
   - **Actions button** opens the action menu.
   - Layouts saved by older versions keep their look: every item starts where it stood. **Status** takes the
@@ -1152,7 +1153,7 @@ resumes, and otherwise to the task's Kitty tab. The task page shows the alert an
 There, the status is a button only for a closed session, which it resumes too.
 
 When an in-progress task needs you, a line below its title says why: `PR #88 checks failed`, the judge's reason,
-`Finished. Waits until you merge #89`, the question of the alert session, or that the Pi session is closed. An agent that
+`Finished. Waits until you merge #89`, `Finished.` and the judge's reason after [one check](#one-check) with Judge off, the question of the alert session, or that the Pi session is closed. An agent that
 just stopped, without an alert or a verdict, has no line. **Reason** in **Settings → Actions** hides it.
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
@@ -1210,7 +1211,8 @@ and all other choices stay for when you turn it on again. Until then the other j
 
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
 task page, with **(default)** in its tooltip if the task only follows Default. In the list it goes once the agent stops,
-on the page once there is a verdict. When the agent works again, the row shows the gavel again.
+on the page once there is a verdict. When the agent works again, the row shows the gavel again. A crossed-out gavel marks
+the tasks that will not be judged, and a click asks for [one check](#one-check).
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
 
@@ -1252,11 +1254,34 @@ When it decides:
   another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
 - PRs and Markdown files of more than 400,000 characters together are too long: the task **Needs you**, without asking the model.
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY`
-  are never judged.
+  are not judged either. You can ask for [one check](#one-check) of both.
 - When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
   three times. The [judge log](#judge-log) and the desktop's `app.log` say what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked. So are
   the steps in the judge log.
+
+#### One check
+
+A crossed-out gavel, in the row and on the task page, marks a task that will not be judged. Its tooltip says why:
+
+- The task is `READ ONLY`, or Judge is off for it or by default.
+- Its agent stopped and no verdict will come: you interrupted it, edited the task since its verdict, or the judge failed
+  three times.
+
+Click it, and the judge reads the task once: now, once its PRs are green, or once its agent stops. Until that
+stop, the task has a gavel that says so, and another click takes it back. The request is kept over a restart, until there is a
+verdict or the task is done. The task's own **Judge** setting stays. Once the judge failed three times, a click starts its tries again.
+
+For a task with Judge on, Pinote acts on the verdict as on any other. For one with Judge off or a `READ ONLY` task, you
+only get the verdict and its [follow-ups](#suggested-follow-ups):
+
+- Nothing is merged, completed or sent back. The task stays **Your turn**, and the line below its title has the judge's reason.
+- The judge lists the tasks the agent suggested with any verdict, not only with **Finished**, up to ten.
+- Completing the task creates what is ticked: **Complete + 2 tasks** on its page, in its action menu and on the ring in its row.
+
+There is no such mark without a judge model, or while **Judge** is off in [Settings → Pi → Judge](#configuration). **Judge** in
+**Settings → Actions** hides it in rows, and changes its icon. The judge log and `app.log` say when you asked. Needs Pinote 0.139.0+
+with an external backend.
 
 #### What Pinote may do
 
@@ -1355,7 +1380,8 @@ task itself asks for and what was left behind, but not ideas. It leaves out chec
 later, unless you asked for that in the conversation, it is what the task is about, or the agent suggests it in a
 report you have yet to read.
 
-- The list stands in the judge's card on the page of a task that is [Agent complete](#when-everything-is-merged).
+- The list stands in the judge's card on the page of a task that is [Agent complete](#when-everything-is-merged), or
+  that you had [judged once](#one-check) with Judge off.
   Tick what you want. Your choice is saved at once, and stays when the judge suggests the same title again later.
 - Completing the task creates what is ticked: **Accept & mark Done + 2 tasks** on its page, the ring in its row, its
   action menu, **Complete** in Multi-select, the phone or the command line. With **When finished** set to **Done**, Pinote

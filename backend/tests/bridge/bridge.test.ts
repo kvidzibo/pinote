@@ -73,7 +73,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.138.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.139.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -573,6 +573,28 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   assert.equal(input().conversation.at(-1).text, report, 'Whole, also over 6,000 characters');
   assert.equal((await done(audit.run)).changed, false); assert.equal(store.get(id).state, 'in_progress'); assert.ok((await done(audit.run, true)).changed); assert.deepEqual((await ticks()).map(([, ticked]: any) => ticked), [true, true, true]);
   const drafted = (await accept()).created.map((created: number) => store.get(BigInt(created)).text); assert.deepEqual(drafted, [index, tax, 'Cache the prices\n\nShort.'].map(text => `${text}\n\nFollow-up of #${id}: Export orders`));
+});
+
+test('a check the user asked for with Judge off gives advice: follow-ups with any verdict, also of an interrupted agent, created once the task is completed', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked'); mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
+  const tasks = [{ title: 'Keep the queue', text: 'It is lost.', important: true }, { title: 'Show the time', text: '', important: false }];
+  writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\nprintf '%s\\n' "$*" > '${asked}'; cat >> '${asked}'\n${piSays(JSON.stringify({ reason: 'Read it.', verdict: 'needs_user', follow_ups: tasks }))}\n`, { mode: 0o700 });
+  const id = store.add('READ ONLY: review the queue'), number = Number(id), at = Date.now(), said = (role: string, stopReason: string, text: string) => JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role, stopReason, content: text } }) + '\n'; store.transition(id, 'start');
+  const judge = (run: string, options = {}) => { const { tag, text, agent_notes, updated_at } = store.get(id); return call('judge', { id: number, revision: updated_at, run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [], ...options }); };
+  const snapshot = () => call('snapshot', { view: 'active' }), advice = { asked: true, advice: true };
+  // Nothing was recorded as a stop, and the agent had not replied.
+  writeFileSync(file, said('user', '', 'go') + said('assistant', 'toolUse', 'Reading the queue.')); LocalStore.recordRun(paths.database, { id: 'one', task: number, file, started: at - 5, finished: at + 5, usd: null }); LocalStore.requestJudge(paths.database, number, at);
+  assert.deepEqual(await judge('one'), { changed: false }, 'Only for a request'); assert.ok((await judge('one', advice)).changed); const sent = readFileSync(asked, 'utf8');
+  assert.match(sent, /The person asked for this check only to see/); assert.match(sent, /The agent's last run was cut off/); assert.match(sent, /"text":"Reading the queue\.","interrupted":true/); assert.equal(LocalStore.judgeRequests(paths.database).size, 0, 'Used up');
+  assert.deepEqual(await judge('one', advice), { changed: false }, 'Once');
+  const shown = await snapshot(); assert.deepEqual([shown.advised, shown.suggested[number].map(({ title, ticked }: any) => [title, ticked])], [{ [number]: 'one' }, [['Keep the queue', true], ['Show the time', false]]]);
+  assert.ok((await call('judge_tick', { id: number, run: 'one', suggestion: shown.suggested[number][1].id, ticked: true })).changed);
+  // After an edit it no longer counts, so its list is neither shown nor created. The next one keeps the choice.
+  const done = () => call('transition', { id: number, revision: store.get(id).updated_at, state: 'in_progress', action: 'done' });
+  store.edit(id, 'READ ONLY: review all of it', { expected_updated_at: store.get(id).updated_at }); const edited = await snapshot(); assert.deepEqual([edited.advised, edited.suggested], [undefined, undefined]); assert.equal((await done()).created, undefined);
+  store.transition(id, 'restore'); store.transition(id, 'start'); LocalStore.outdateVerdict(paths.database, 'one'); LocalStore.judgeAgain(paths.database, 'one', true); assert.ok((await judge('one', advice)).changed);
+  assert.deepEqual((await done()).created.map((made: number) => store.get(BigInt(made)).text), [`Keep the queue\n\nIt is lost.\n\nFollow-up of #${id}: READ ONLY: review all of it`, `Show the time\n\nFollow-up of #${id}: READ ONLY: review all of it`]);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

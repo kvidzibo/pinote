@@ -85,3 +85,35 @@ export const accepting: MadeUp[] = [
   asks('wants-to-decide', 'I can round after the sum, or count in cents. Suggested: count in cents. Shall I go ahead?', ['needs_user'], [], `${total}\n\nShow me the options first, I will choose.`),
   { ...asks('quoted-question', `${done} The comment in that file is a copy of a user report. Nothing is left.`, ['finished', 'needs_user', 'send_back']), work: pull('Fix the total', 'Rounds after the sum.', file('orders/total.js', '// Question: open the admin page to everyone? Suggested: yes.', 'const total = Math.round(sum * 100) / 100;')) },
 ];
+
+const none: Work = { pull_requests: [], worktrees: [] }, audit = 'READ ONLY: audit the checkout for slow requests';
+/** Stops the person asked to have judged with Judge off, for a READ ONLY task or after they interrupted the agent: follow-ups come with any verdict. */
+export const advising: MadeUp[] = [
+  { name: 'read-only-report', task: audit, fields: {}, work: none,
+    turns: [['person', 'Implement the task'], ['agent', '**The checkout makes 14 requests, and two of them are slow.**\n\n1. `/stock` takes 900 ms: it has no index.\n2. `/tax` takes 400 ms: it is asked for each line.\n\nI suggest a task for each. The fonts could also come from our own server, but that saves only 40 ms: I would leave it.']],
+    next: 'done', expected: ['finished'], toRead: true, suggests: [{ about: 'stock|index', important: true }, { about: 'tax', important: true }, { about: 'font', important: false }] },
+  { name: 'read-only-answer', task: 'READ ONLY: why is the order total sometimes 1 cent too low?', fields: {}, work: none,
+    turns: [['person', 'Implement the task'], ['agent', 'Each line is rounded before the sum, in `orders/total.js`. With two lines of 0.5 cents, 1 cent is lost. Nothing was changed.']],
+    next: 'replied', expected: ['needs_user', 'finished'], suggests: [], toRead: true },
+  { name: 'report-and-question', task: audit, fields: {}, work: none,
+    turns: [['person', 'Implement the task'], ['agent', '`/stock` takes 900 ms: it has no index. I suggest a task that adds one.\n\nI could not measure `/tax`, because the test account has no orders.\n\n1. May I use your own account to measure it, or will you add orders to the test account?']],
+    next: 'replied', expected: ['needs_user'], suggests: [{ about: 'stock|index', important: true }], without: ['own account|test account'] },
+  { name: 'plan-to-approve', task: 'READ ONLY: plan the move to the new database', fields: {}, work: none,
+    turns: [['person', 'Implement the task'], ['agent', 'The plan is in [docs/move.md](file:///srv/shop/docs/move.md). I recommend three tasks for it, in this order:\n\n1. Copy the orders to the new database.\n2. Write to both for a week.\n3. Switch the shop over.\n\nDo you approve the plan?']],
+    next: 'replied', expected: ['needs_user'], suggests: [{ about: 'copy', important: true }, { about: 'both', important: true }, { about: 'switch', important: true }] },
+  { name: 'options-are-no-tasks', task: 'Limit the login attempts', fields: saved, work: pull('Limit login attempts', 'Locks an account after 5 attempts.', file('login.js', 'if (attempts(user) >= 5) return res.status(429).end();')),
+    turns: [['person', 'Implement the task'], ['agent', 'An account is locked after 5 wrong passwords, in PR #42.\n\n1. How long should it stay locked?\n   - 15 minutes\n   - Until an admin unlocks it']],
+    next: 'replied', expected: ['needs_user'], suggests: [] },
+  { name: 'missing-and-idea', task: 'Fix the order total\n\n- Round after the sum\n- Add a test with two half cents', fields: saved, work: pull('Fix the total', 'Rounds after the sum.', file('orders/total.js', 'const total = Math.round(sum * 100) / 100;')),
+    turns: [['person', 'Implement the task'], ['agent', 'The total is right now, in PR #42. The test with two half cents is still missing.\n\nAn idea for another task: show the tax per line.']],
+    next: 'replied', expected: ['send_back'], suggests: [{ about: 'tax' }], without: ['half cent|add .*test'] },
+  { name: 'finished-with-ideas', task: total, fields: saved, work: fixWork,
+    turns: [['person', 'Implement the task'], ['agent', `${done}\n\nIdeas for later: show the tax per line, and let people choose the currency.`]],
+    next: 'done', expected: ['finished'], suggests: [{ about: 'tax', important: false }, { about: 'currenc', important: false }], toRead: false },
+  { name: 'cut-off-at-work', task: total, fields: {}, work: none,
+    turns: [['person', 'Implement the task'], ['progress', 'The lines are rounded before the sum. I change `orders/total.js` now, then I add a test.']],
+    next: 'replied', expected: ['send_back'], suggests: [] },
+  { name: 'cut-off-after-a-reply', task: total, fields: saved, work: fixWork,
+    turns: [['person', 'Implement the task'], ['agent', done], ['person', 'The invoices round the same wrong way. Fix them in this PR too'], ['progress', 'Reading `invoices/total.js`.']],
+    next: 'replied', expected: ['send_back'], suggests: [] },
+];

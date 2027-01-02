@@ -709,7 +709,8 @@ async function boot() {
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
     return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }), ...(supportsBackend(identity.version, 134) && { links }), ...(supportsBackend(identity.version, 137) && { accepts }), ...(supportsBackend(identity.version, 138) && { startsEarly }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
-      ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task) };
+      ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task),
+      ...(supportsBackend(identity.version, 139) && { asks: !!model && !durableState.judgeOff }) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -996,6 +997,13 @@ async function boot() {
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request, !!state.judgeModel || LocalStore.anyTry(database)); },
     'judge-now': () => closing ? [] : judge.upcoming(),
+    'judge-once': (_event, id: unknown, on: unknown) => {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || typeof on !== 'boolean') throw new Error('Invalid task');
+      if (closing || readonly || state.warning) throw new Error('Nothing was saved: Pinote is locked or closing.');
+      if (!supportsBackend(identity.version, 139)) throw new Error('Judging a task once needs Pinote 0.139.0 or newer.');
+      // At once, if nothing else is judged.
+      if (judge.request(id, on) && on) void judge.tick().catch(error => logFailure('Stopped agents were not judged', error));
+    },
     'task-outlook': () => watchersSettled || closing ? taskOutlook() : null,
     'data-version': () => {
       const { notes, local } = dataVersions();

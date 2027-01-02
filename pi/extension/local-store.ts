@@ -77,10 +77,11 @@ export type OrdinaryRun = { id: string; task: number; file: string; started: num
 /** A question of the agent and what it recommended, which the judge accepted for the user. */
 export type Accepted = { question: string; answer: string };
 /** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request,
+ * `advice`: the user asked for it with Judge off or for a READ ONLY task, so its follow-ups are shown with any verdict and created once the user completes the task;
  * `diffs` the digest of each diff the judge read, `toRead` whether a finished task has something the user must read first: it is never completed without them. `answers`: what an agent that is sent back is told about its questions. */
-export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string>; diffs?: Record<string, string>; toRead?: true; answers?: Accepted[] };
+export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string>; diffs?: Record<string, string>; toRead?: true; advice?: true; answers?: Accepted[] };
 /** `outdated`: the agent went on, a pull request got another commit, or the task was edited. */
-export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'answers'> & { at: number; outdated: boolean };
+export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'advice' | 'answers'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
  * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. */
@@ -92,7 +93,7 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
-export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
+export type JudgeStep = { at: number; step: 'asked' | 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks: always, since the judge suggests them to the user. */ asks?: true; /** Follow-up tasks the judge suggested, as it ticked them, or those created from them. */ tasks?: { title: string; id?: number; ticked?: true }[]; /** Its session is compacted first, for this reason. */ compacts?: string; /** What it was told about its questions. */ answers?: Accepted[];
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
@@ -132,8 +133,11 @@ const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: C
 const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${JUDGE_AGAIN})`;
-/** What a verdict's column says about its pull requests, by URL, whether there is something to read, and what it answers. */
-const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean } => { const { diffs = {}, toRead, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, ...(answers && { answers }) }; };
+/** The same for a task the user asked to have judged: also a run that was interrupted, and one whose verdict no longer counts for any reason. */
+const UNJUDGED_ASKED = `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished)) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE r.finished IS NOT NULL AND NOT ${PASSED}
+  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=r.id AND v.outdated=0)`;
+/** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, and what it answers. */
+const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean; advice: boolean } => { const { diffs = {}, toRead, advice, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, advice: !!advice, ...(answers && { answers }) }; };
 const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 // A row in judge_done without a time in verdict_acts means Agent complete. The first newer writer creates that table.
@@ -146,6 +150,8 @@ const openVerdict = (db: DatabaseSync) => `SELECT v.*,r.file,a.content,a.sent,a.
 
 /** Whether such a verdict is about a task left to the user as Agent complete, with this content. */
 const waitsForReview = (row: Record<string, unknown>, content: string | undefined) => !!row.complete && !row.answered && row.content === content;
+/** Whether it is only advice on a task with this content, which the user sees until they complete it. */
+const advises = (row: Record<string, unknown>, content: string | undefined) => !row.complete && judgedPRs(row).advice && plainContent(row.content) === content;
 
 export class LocalStore {
   private db: DatabaseSync;
@@ -187,6 +193,8 @@ export class LocalStore {
         id INTEGER PRIMARY KEY, run TEXT NOT NULL, task_id INTEGER NOT NULL, stopped INTEGER NOT NULL, started INTEGER NOT NULL, ended INTEGER, model TEXT, thinking TEXT, usd REAL,
         session TEXT, verdict TEXT, reason TEXT, failure TEXT, steps TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS judge_log_run ON judge_log(run);
+      -- Tasks the user asked to have judged once, until their next verdict.
+      CREATE TABLE IF NOT EXISTS judge_requests (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS requested_changes (
         task_id INTEGER PRIMARY KEY, file TEXT NOT NULL, text TEXT NOT NULL, started TEXT NOT NULL, taken INTEGER);
       CREATE TABLE IF NOT EXISTS close_requests (pid INTEGER PRIMARY KEY, session TEXT NOT NULL, task_id INTEGER NOT NULL, at INTEGER NOT NULL);
@@ -297,30 +305,54 @@ export class LocalStore {
     finally { db.close(); }
   }
 
-  /** Those of these tasks whose agent stopped and was not judged since, or only before another commit. */
-  static stops(database: string, tasks: number[]): { task: number; run: string; at: number }[] {
-    return LocalStore.judged(database, db => db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tasks))
+  /** Those of these tasks whose agent stopped and was not judged since, or only before another commit. First those the user `asked` to have judged, also with an interrupted agent or any other outdated verdict. */
+  static stops(database: string, tasks: number[], asked: number[] = []): { task: number; run: string; at: number }[] {
+    const own = tasks.filter(task => asked.includes(task)), others = tasks.filter(task => !asked.includes(task));
+    return LocalStore.judged(database, db => [...own.length ? db.prepare(UNJUDGED_ASKED + ' AND r.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(own)) : [],
+      ...db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(others))]
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
+  /** Asks for one check of a task's last stop, or the next one, or with null takes that back. False if there was nothing to take back. */
+  static requestJudge(database: string, task: number, at: number | null): boolean {
+    const store = LocalStore.open(database, true)!;
+    try {
+      return store.write(() => !!(at === null ? store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task)
+        : store.db.prepare('INSERT OR REPLACE INTO judge_requests VALUES(?,?)').run(task, at)).changes);
+    } finally { store.close(); }
+  }
+  /** When the user asked for a check of each task that had no verdict since. One that was completed or removed meanwhile no longer needs it, also if it is restored. */
+  static judgeRequests(database: string): Map<number, number> {
+    const rows = LocalStore.judged(database, db => db.prepare('SELECT * FROM judge_requests').all(), 'judge_requests');
+    if (!rows?.length) return new Map();
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state NOT IN ('done','removed')
+        AND NOT EXISTS (SELECT 1 FROM events WHERE note_id=notes.id AND action IN ('done','rm') AND julianday(occurred_at)>julianday(?))`);
+      return new Map(rows.filter(row => open.get(row.task_id!, new Date(Number(row.at)).toISOString())).map(row => [Number(row.task_id), Number(row.at)]));
+    } finally { notes.close(); }
+  }
 
-  /** Makes room for another verdict on a stop. The one outdated by a commit keeps its cost, and what its session took, under a longer key. */
-  static judgeAgain(database: string, run: string) {
+  /** Makes room for another verdict on a stop. The one outdated by a commit, or for any reason if the user `asked` for a check, keeps its cost, and what its session took, under a longer key. */
+  static judgeAgain(database: string, run: string, asked = false) {
     const store = LocalStore.open(database), old = `${run}/${randomUUID()}`;
     try {
       store?.write(() => {
-        if (!store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=? AND outdated=?').run(old, run, JUDGE_AGAIN).changes) return;
+        if (!store.db.prepare(`UPDATE task_verdicts SET run=? WHERE run=? AND ${asked ? 'outdated<>0' : `outdated=${JUDGE_AGAIN}`}`).run(old, run).changes) return;
         store.db.prepare('UPDATE verdict_acts SET run=? WHERE run=?').run(old, run);
         store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) SELECT ?,task_id,'' FROM verdict_acts WHERE run=?").run(run, old);
       });
     } finally { store?.close(); }
   }
-  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, answers }: Verdict, content: string, also?: () => void): boolean {
+  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. `asked`: the user asked for it, so the agent may have been interrupted. */
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, advice, answers }: Verdict, content: string, also?: () => void, asked = false): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
-        if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
-        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(answers?.length && { answers }) }));
+        if (!LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
+        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(answers?.length && { answers }) }));
+        // An interrupted run has none.
+        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+        store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
         return true;
@@ -420,10 +452,17 @@ export class LocalStore {
       complete() && !!db.prepare('INSERT INTO judge_done VALUES(?,?,?,NULL)').run(run, task, JSON.stringify(prs)).changes &&
       (review || !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes));
   }
-  /** The stop whose verdict the user accepts by completing this task: it waits for that as Agent complete. */
+  /** The stop whose verdict the user accepts by completing this task: it waits for that as Agent complete, or is only advice. */
   static reviewed(database: string, task: number, content: string): string | undefined {
-    const row = LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id=?').all(task).find(row => waitsForReview(row, content)), 'verdict_acts');
+    const row = LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id=?').all(task).find(row => waitsForReview(row, content) || advises(row, content)), 'verdict_acts');
     return row && String(row.run);
+  }
+  /** The stops of these tasks, given with their judged content, whose current verdict is only advice. */
+  static advised(database: string, tasks: ReadonlyMap<number, string>): Map<number, string> {
+    try {
+      return new Map(LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...tasks.keys()]))
+        .flatMap((row): [number, string][] => advises(row, tasks.get(Number(row.task_id))) ? [[Number(row.task_id), String(row.run)]] : []), 'verdict_acts'));
+    } catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
   }
   /** When the judge completed tasks last, and whether the user has checked them: for every refresh of the list. */
   static finishedAt(database: string): Map<number, { at: number; checked: boolean }> {

@@ -2878,12 +2878,14 @@ function taskRowLabel(task: Task, id: LayoutFieldId | 'task-tag', preferences: {
 function judgedComplete({ id }: Pick<Task, 'id'>): FinishedByAgent | undefined { return active?.finishedTasks?.[id]; }
 /** Ticks of suggested follow-ups changed here: until a list read since has them, and by task, whether all of them were saved. */
 const tickChoices = new Map<number, { ticked: boolean }>(), tickSaves = new Map<number, Promise<boolean>>();
+/** The run behind a verdict the user asked for with Judge off or for a READ ONLY task: Pinote does nothing about it. */
+function advisedRun(task: Pick<Task, 'id'>): string | undefined { return judgedComplete(task) ? undefined : active?.advised?.[task.id]; }
 /** What the judge suggests to create once such a task is done. */
-function followUps(task: Pick<Task, 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
-/** Accepting, with the tasks it creates. */
-function acceptLabel(task: Pick<Task, 'id'>): string {
+function followUps(task: Pick<Task, 'id'>): FollowUp[] { return ((judgedComplete(task) || advisedRun(task)) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
+/** Completing a started task, with the tasks that creates. */
+function doneLabel(task: Pick<Task, 'id'>): string {
   const count = followUps(task).filter(({ ticked }) => ticked).length;
-  return 'Accept & mark Done' + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
+  return (judgedComplete(task) ? 'Accept & mark Done' : 'Complete') + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
 }
 type ShownStatus = Situated & { status: TaskStatus };
 let listedStatuses: { saved?: TaskStatus[]; list: TaskStatus[] } | undefined;
@@ -2931,6 +2933,8 @@ function neededFor(task: Task, found: Situated): string | undefined {
   if (alert && situation !== 'needs-you') return alert.messages.join(' · ');
   if (verdict && !verdict.outdated) {
     if (verdict.verdict !== 'finished') return verdict.reason;
+    // Nothing else was asked for.
+    if (advisedRun(task) && !judgeOn(task)) return `Finished. ${verdict.reason}`;
     const states = prStates.get(task.id), open = linkedPRs(task).filter(({ url }) => states?.[url] !== 'merged');
     if (open.length && !open.some(({ url }) => states?.[url] === 'closed')) return `Finished. Waits until you merge ${open.map(({ number }) => `#${number}`).join(', ')}`;
     return `Finished. ${outlook?.left ? sentence(outlook.left) : verdict.reason}`;
@@ -2953,7 +2957,7 @@ function statusTip(task: Task, found: ShownStatus): string {
   const { situation, since, status } = found, alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), judged = judgedComplete(task), suggested = followUps(task), ticked = suggested.filter(({ ticked }) => ticked).length, verdict = active?.verdicts?.[task.id], told = ['asks', 'fix', 'fixing', 'fix-queued'].includes(situation);
   return [`${status.name}${since === undefined ? '' : ` for ${shortSpan(Date.now() - since)}`}: ${statusReason(task, found)}`,
     judged ? `Judge: ${verdictLabels.finished}. ${judged.reason}` : verdict && !verdict.outdated && `Judge: ${verdictLabels[verdict.verdict]}. ${verdict.reason}`,
-    suggested.length > 0 && `Suggested follow-ups: ${ticked ? `${ticked} of ${suggested.length} created when you accept` : `${suggested.length}, none ticked`}`,
+    suggested.length > 0 && `Suggested follow-ups: ${ticked ? `${ticked} of ${suggested.length} created when you ${judged ? 'accept' : 'complete it'}` : `${suggested.length}, none ticked`}`,
     alert && alert.messages.join('\n') + (told ? '' : ` — ${alertLook(alert).text}`),
     situation !== 'ci' && outlook?.checks === 'running' && 'The checks of its PRs run',
     outlook?.touched && outlook.left === undefined && 'You typed or sent something since its agent stopped',
@@ -3028,17 +3032,36 @@ function judgeOn(task: Task): string | undefined {
   const source = !marked.has(task.id) && !task.agent_status && judgeable(task) && judgeSource(state, task);
   return source ? `Judge: On${source === 'default' ? ' (default)' : ''}` : undefined;
 }
-/** The same while it has yet to read what the agent does. */
-function judgePlanned(task: Task): string | undefined {
+/** A gavel, `off` with a line through it. `ask`: what a click changes, to ask for one check or to take that back. */
+type JudgeMark = { look: 'planned' | 'off'; title: string; ask?: boolean };
+/** Whether the judge will read what the agent does, or why not. Nothing once it reads it, has yet to, or gave a verdict that counts. */
+function judgeMark(task: Task): JudgeMark | undefined {
+  if (!state.judgeModel || state.judgeOff || marked.has(task.id) || task.agent_status || judgedComplete(task)) return;
   const run = active?.taskRuns?.[task.id], stopped = isProgress(task) && (outlooks ? outlooks.get(task.id)?.stopped : run?.running.length ? undefined : run?.finished);
-  return stopped ? undefined : judgeOn(task);
+  const { asked, gaveUp, missed, held, next } = outlooks?.get(task.id) ?? {}, verdict = active?.verdicts?.[task.id], plan = judgeOn(task), own = state.taskLaunch?.[task.id];
+  const never = plan ? undefined : !judgeable(task) ? 'it is READ ONLY' : `Judge is off ${own?.created === task.created_at && own.options.launchJudge === null ? 'for it' : 'by default'}`;
+  if (!stopped && plan) return { look: 'planned', title: plan };
+  if (!stopped && asked) return { look: 'planned', title: 'Will be judged once its agent stops, as you asked\nClick to cancel', ask: false };
+  if (stopped && (next?.judge || asked && !gaveUp || verdict && !verdict.outdated)) return;
+  // A check that was asked for does not fail for what Judge is set to.
+  const why = (asked ? undefined : never) ?? (gaveUp ? 'the judge failed 3 times' : missed && { edited: 'you edited it since its verdict', interrupted: 'its agent was interrupted' }[missed]);
+  return why ? { look: 'off', title: `${stopped ? 'Not judged' : 'Will not be judged'}: ${why}\nClick to judge it ${!stopped ? 'once its agent stops' : held ? 'once its PRs are green' : 'now'}${never ? ', for its verdict and follow-ups only' : ''}`, ask: true } : undefined;
 }
-function judgeBadge(plan: string, style: TaskRowStyle = 'icon'): HTMLElement {
-  const badge = el('span', undefined, 'verdict planned'), item = style === 'icon' ? badge : el('span', undefined, 'judge-mark planned');
-  item.title = plan; item.setAttribute('role', 'img'); item.setAttribute('aria-label', plan);
-  if (style === 'both') item.append(badge);
+function judgeBadge({ look, title, ask }: JudgeMark, style: TaskRowStyle = 'icon', task?: Task): HTMLElement {
+  const badge = el('span', undefined, `verdict ${look}`), asks = task && ask !== undefined, item = asks ? button(null, title, () => judgeOnce(task, ask), readonly) : style === 'icon' ? badge : el('span');
+  if (!asks) { item.title = title; item.setAttribute('role', 'img'); }
+  item.setAttribute('aria-label', asks ? `Task ${task.id}: ${title.replace('\n', '. ')}` : title);
+  if (item === badge) return item;
+  item.classList.add('judge-mark', look);
+  if (style !== 'text') item.append(badge);
   if (style !== 'icon') item.append(el('span', 'Judge', style === 'both' ? 'spare' : undefined));
   return item;
+}
+/** Asks for one check of a task, or takes that back. Its Judge setting stays. */
+async function judgeOnce(task: Task, on: boolean): Promise<void> {
+  try { await api.judgeOnce(task.id, on); } catch (error) { report(ipcMessage(error)); return; }
+  await readOutlooks(); renderTasks(); updateJudgeStrip();
+  layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.();
 }
 function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
@@ -3172,9 +3195,9 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', beside);
     }
     else if (id === 'judge') {
-      const plan = sample ? 'Judge: On' : judgePlanned(task);
+      const plan: JudgeMark | undefined = sample ? { look: 'planned', title: 'Judge: On' } : judgeMark(task);
       if (!rowShows(preferences, id) || !plan) continue;
-      node = judgeBadge(plan, style);
+      node = judgeBadge(plan, style, sample ? undefined : task);
     }
     else if (id === 'actions') {
       if (!rowShows(preferences, id)) {
@@ -3997,13 +4020,14 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : []), ...answersCard(task, active)); }
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), advised = advisedRun(task), judgedKey = JSON.stringify([judged, complete, advised, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [advised && tasks.length ? adviceCard(judged, id, advised, tasks) : verdictLine(judged, id)] : []), ...answersCard(task, active)); }
     for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
     const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
     if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
-    const plan = !judged && judgeOn(task) || '';
-    if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
+    // Until there is a verdict, the page also has the gavel while the judge has yet to read it.
+    const found = judgeMark(task), on = !judged && judgeOn(task), mark: JudgeMark | undefined = found?.ask !== undefined ? found : on ? { look: 'planned', title: on } : undefined, markKey = mark ? JSON.stringify([mark, readonly]) : '';
+    if ((judgeSlot.dataset.key ?? '') !== markKey) { const focused = judgeSlot.contains(document.activeElement); judgeSlot.dataset.key = markKey; judgeSlot.replaceChildren(...(mark ? [judgeBadge(mark, 'icon', task)] : [])); if (focused) (judgeSlot.querySelector('button') ?? reportBody).focus({ preventScroll: true }); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
@@ -4030,8 +4054,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       if (!stay && layers.at(-1) === page && !page.panel.contains(document.activeElement)) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
     put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
-    // A tick changes only what Accept says.
-    const accept = bar.querySelector<HTMLButtonElement>('.accept'), says = acceptLabel(task);
+    // A tick changes only what completing it says.
+    const accept = bar.querySelector<HTMLButtonElement>('.accept'), says = doneLabel(task);
     if (accept && accept.title !== says) { name(accept, says); accept.querySelector('span')!.textContent = says; }
     const launch = bar.querySelector<HTMLButtonElement>('.bar-launch'); if (launch) showOwnLaunch(launch, taskLaunch(task));
     const token = ++request;
@@ -4146,13 +4170,13 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     // Does what the first start button of its row does.
     const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
     const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
-    add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary');
+    add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary', ...next === 'done' ? ['accept'] : []);
   } else if (reply.active()) {
     add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
     const send = add({ src: customIconUrl('send') }, 'Send changes', reply.send); send.classList.add('primary'); reply.attach(send);
   } else {
     add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-    add('done', acceptLabel(task), () => transition(task, 'done')).classList.add('primary', 'accept');
+    add('done', doneLabel(task), () => transition(task, 'done')).classList.add('primary', 'accept');
   }
 }
 
@@ -4345,7 +4369,7 @@ function drawTasks(): void {
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = actionSettings(), version = actionsVersion();
   const statuses = new Map<number, ReturnType<typeof statusOf>>(), shown = (task: Task) => { if (!statuses.has(task.id)) statuses.set(task.id, statusOf(task)); return statuses.get(task.id); };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), shown(task)?.situation, shown(task)?.opens, !!judgedComplete(task), followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlanned(task), !!chainOf(task.id), findQuery, isPinned(task), prStates.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), shown(task)?.situation, shown(task)?.opens, !!judgedComplete(task), followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgeMark(task), !!chainOf(task.id), findQuery, isPinned(task), prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4700,7 +4724,7 @@ const actionIcons = {
 /** Row badges, drawn by CSS as masks. */
 const badgeIcons = {
   origin: slotted('agent-origin', { src: customIconUrl('bot') }),
-  slash: slotted('row-slash', { src: 'icons/slash-command.svg' }), judge: slotted('judge-planned', { src: 'icons/lucide-gavel.svg' }), finished: slotted('judge-finished', { src: 'icons/lucide-circle-check-big.svg' }),
+  slash: slotted('row-slash', { src: 'icons/slash-command.svg' }), judge: slotted('judge-planned', { src: 'icons/lucide-gavel.svg' }), judgeOff: slotted('judge-off', { src: 'icons/lucide-gavel-off.svg' }), finished: slotted('judge-finished', { src: 'icons/lucide-circle-check-big.svg' }),
   send_back: slotted('judge-send_back', { src: 'icons/lucide-undo-2.svg' }), needs_user: slotted('judge-needs_user', { src: 'icons/lucide-message-circle-question-mark.svg' }),
 };
 const archiveIcons = {
@@ -4720,7 +4744,7 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'pin' && isPinned(task)) return { id, icon: actionIcons.unpin, label: 'Unpin from top' };
-  if (id === 'done' && judgedComplete(task)) return { id, icon: actionChoices.done.icon, label: acceptLabel(task) };
+  if (id === 'done') return { id, icon: actionChoices.done.icon, label: doneLabel(task) };
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
@@ -4963,7 +4987,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task']]
     : id === 'preview' ? [[actionIcons.unread, 'Unread agent update']] : id === 'pin' ? [[actionIcons.pinned, 'Pinned task'], [actionIcons.unpin, 'Unpin from top']]
     : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
-    : id === 'judge' ? [[badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]] : [];
+    : id === 'judge' ? [[badgeIcons.judgeOff, 'Will not be judged'], [badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]] : [];
   /** What the first icon stands for, where others follow it. */
   const firstIcons: Partial<Record<TaskRowElementId, string>> = { preset: 'Own launch options', judge: 'Will be judged' };
   /** The icon of a field is part of its definition. */
@@ -5042,7 +5066,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on tasks an agent created.',
     'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started: you, Pinote or an agent. Hover it for the reason. Names, icons and colours are in the Status tab.',
     reason: 'Why a started task waits for you, in a line below its title. It has no place of its own to move. Windows narrower than 560 px leave it out.',
-    judge: 'A gavel on tasks the judge will check once their agent stops. The task page shows it too, and the verdict.',
+    judge: 'A gavel on tasks the judge will check once their agent stops, crossed out on those it will not: a click then asks for one check. The task page shows it too, and the verdict.',
   };
   /** The row's items in its order, also those not shown. The action buttons between them have their own list, and move in the preview. */
   function drawItems(focus?: TaskRowElementId): void {
@@ -8546,10 +8570,14 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
   fact('Judge', [[[done.model && shortModel(done.model), done.thinking && done.thinking + ' thinking', `${done.verdicts} verdict${done.verdicts === 1 ? '' : 's'}`, done.usd === null ? 'cost unknown' : costAmount(done.usd)].filter(Boolean).join(' · ')]]);
   card.append(line, facts); if (suggested.length) card.append(suggestions(task.id, done.run, suggested)); return card;
 }
-/** The follow-ups of a task that waits for the user, to choose which ones accepting it creates. */
+/** A verdict Pinote does nothing about, with the follow-ups that completing the task creates. */
+function adviceCard(judged: TaskVerdict, task: number, run: string, suggested: FollowUp[]): HTMLElement {
+  const card = el('section', undefined, 'judge-card'); card.setAttribute('aria-label', 'Judge'); card.append(verdictLine(judged, task), suggestions(task, run, suggested)); return card;
+}
+/** The follow-ups of a task that waits for the user, to choose which ones completing it creates. */
 function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement {
   const box = el('div', undefined, 'follow-ups'), heading = el('h3', 'Suggested follow-ups'); heading.id = `follow-ups-${task}`; box.setAttribute('role', 'group'); box.setAttribute('aria-labelledby', heading.id);
-  box.append(heading, el('p', 'The judge ticked the important ones. Accepting creates what is ticked' + (tasks.length > 1 && tasks.every(({ linked }) => linked) ? ', linked in this order.' : '.')), ...tasks.map(({ id, title, text, ticked }) => {
+  box.append(heading, el('p', `The judge ticked the important ones. ${judgedComplete({ id: task }) ? 'Accepting' : 'Completing the task'} creates what is ticked` + (tasks.length > 1 && tasks.every(({ linked }) => linked) ? ', linked in this order.' : '.')), ...tasks.map(({ id, title, text, ticked }) => {
     const label = el('label', undefined, 'follow-up'), tick = settingCheckbox(ticked), words = el('span'); tick.value = String(id);
     tick.addEventListener('change', () => void track(tickFollowUp(task, run, id, tick.checked)));
     const draft = text.includes('\n'); // The whole task as its agent wrote it, beginning with the title.
@@ -8772,7 +8800,7 @@ function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntr
   if (!verdict) return failure || ended !== null ? 'Not judged' : 'Cut off';
   if (outcome === 'merges' || outcome === 'waits') {
     const note = active?.notes.find(({ id }) => id === task), left = prs.filter(url => prStates.get(task)?.[url] !== 'merged');
-    const own = outcome === 'merges' && state.judgeMergesSince !== undefined && ended! >= state.judgeMergesSince && note && judgeSource(state, note);
+    const own = outcome === 'merges' && state.judgeMergesSince !== undefined && ended! >= state.judgeMergesSince && note && judgeable(note) && judgeSource(state, note);
     return left.length ? `${own ? 'Pinote merges' : 'Waits until you merge'} ${prNames(left)}` : '';
   }
   return outcome ? { done: 'Marked Done', complete: 'Agent complete', taken: 'Agent went on', outdated: 'Outdated', sent: 'Sent back' }[outcome] : '';
@@ -8879,7 +8907,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       ...input.tasks ? [['Other tasks', () => { const { open, saved, previous } = input.tasks!, group = (name: string, lines: string[]) => lines.length ? [el('h4', name), ...lines.map(line => el('p', line))] : [];
         return [...group('Open', open), ...group('Saved by the agent', saved), ...group('Suggested before', previous.map(({ title, text, ticked, chosen_by, created }) => `${ticked ? '☑' : '☐'} ${title} · ${created ? 'created' : `${ticked ? 'ticked' : 'unticked'} by ${chosen_by === 'person' ? 'you' : 'the judge'}`}${text && `: ${text}`}`))]; }]] : [],
       [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
-        el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
+        el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that were cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
   /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
   function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, answers, tasks = [], prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
@@ -8887,6 +8915,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     const line = (text: string) => { const node = el('p'); node.append(...sentence(text)); return [node]; };
     switch (step) {
       case 'stopped': return [pi(), 'Agent stopped', '', line('No background job can wake it.')];
+      case 'asked': return [own('gavel'), 'You asked for this check'];
       case 'waited': return why.startsWith('the checks of') && all.some(({ step }) => step === 'checked') ? undefined : [own('clock'), 'Waited', '', line('for ' + why)];
       case 'try': return [own('refresh-cw'), 'Tried again', `${count} of ${of}`];
       case 'checked': { const wait = all.some(({ step, why }) => step === 'waited' && why?.startsWith('the checks of')) ? at - all.find(({ step }) => step === 'stopped')!.at : 0;
@@ -8905,7 +8934,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'failed': return [icon('warning'), 'Not judged', '', [...line(why), ...data?.answer ? [part(data.answer, 'judge-answer')] : []]];
       case 'limit': return [own('timer'), 'Usage limit reached', `waits until ${time(until!)}`];
       case 'retry': return [own('timer'), 'Pinote tries again', `${count} of ${of} at ${time(until!, true)}`];
-      case 'gave_up': return [icon('warning'), 'Pinote gave up', `after ${count} tries`, line('It judges the task again once its agent stops again.')];
+      case 'gave_up': return [icon('warning'), 'Pinote gave up', `after ${count} tries`, line('It judges the task again once its agent stops again, or when you click its crossed-out gavel.')];
       case 'outdated': return [icon('information'), 'Verdict outdated', '', line(why)];
       case 'changed': return [mark(verdict!), `Pinote changed the verdict: ${verdictLabels[verdict!]}`, '', line(why)];
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];

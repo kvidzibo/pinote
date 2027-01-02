@@ -46,6 +46,8 @@ test('only a complete verdict is accepted', () => {
   // Suggestions come with Finished only, one line each, and an unusable one costs no verdict.
   const follow_ups = [{ title: ' Delete\nold files ', text: 'They pile up.', important: true }, { title: 'delete old files', text: 'Again' }, { text: 'No title' }, 'x', null, { title: 'x'.repeat(201), important: 'yes' }], said = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Done.', follow_ups })).followUps;
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);
+  // Advice has up to ten of them with any verdict.
+  assert.equal(parseVerdict(JSON.stringify({ verdict: 'needs_user', reason: 'x', follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }), [], false, true).followUps.length, 10);
 });
 
 test('what the agent recommends is accepted only if the user allows it, and always with its question', () => {
