@@ -428,6 +428,23 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .tag-progress:has(img) { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 14px; }
 .tag-progress img { width: 12px; height: 12px; }
 #composer { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; gap: 3px; }
+/* What the judge does and its last verdict. The verdict gives way first, down to its icon and label. */
+#judge-strip { display: flex; flex: none; height: 28px; overflow: hidden; border: 1px solid #4b5563; border-radius: 4px; background: #262c37; color: #b6bfce; }
+#judge-strip > button { display: grid; align-items: center; justify-content: start; gap: 7px; min-width: 0; min-height: 0; padding: 0 8px; border: 0; border-radius: 0; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#judge-strip > button:hover { background: #374151; }
+#judge-strip > .judge-strip-now { flex: 1 1 auto; grid-template-columns: auto auto minmax(0, 1fr) auto; text-align: left; }
+#judge-strip > .judge-strip-last { flex: 0 1000000 auto; grid-template-columns: auto auto auto minmax(0, auto) auto; min-width: min-content; border-left: 1px solid #4b5563; }
+.judge-strip-now[data-ink="busy"] { color: #8adafa; } .judge-strip-now[data-ink="trouble"] { color: #ffd399; }
+#judge-strip .verdict { width: 14px; height: 14px; margin: 0; } #judge-strip .planned { color: inherit; }
+.judge-strip-task { overflow: hidden; text-overflow: ellipsis; color: #f3f5f8; }
+.judge-strip-count { padding: 0 7px; border-radius: 8px; background: #3c4452; color: #c0c9da; font-size: 11px; line-height: 16px; }
+/* Narrow, the left title gets what both labels leave, and only the right label is cut short. */
+@media (max-width: 699px) {
+  .judge-strip-last :is(.judge-strip-task, .judge-strip-age) { display: none; }
+  #judge-strip > .judge-strip-now { flex-basis: min-content; min-width: min-content; }
+  #judge-strip > .judge-strip-last { grid-template-columns: auto auto minmax(0, auto); min-width: 0; }
+  .judge-strip-label { overflow: hidden; text-overflow: ellipsis; }
+}
 #draft-host .cm-editor { width: 100%; min-height: 46px; max-height: min(144px, 35vh); overflow-y: auto; }
 #draft-host .cm-content { padding: 12px 0; }
 .composer-lock { padding: 2px 2px 0 21px; color: #e8bc78; background: url(icons/lucide-lock.svg) 2px 4px / 14px no-repeat; }
@@ -1468,6 +1485,7 @@ span.change-note { display: block; }
 .judge-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .judge-facts dd > div + div { margin-top: 3px; }
 .follow-ups { margin-top: 10px; padding-top: 9px; border-top: 1px solid #414b5b; }
+.judge-card > h3 { margin: 0 0 6px; color: #f3f5f8; font-size: inherit; }
 .follow-ups h3 { margin: 0; color: #f3f5f8; font-size: inherit; }
 .follow-ups > p { margin: 3px 0 0; color: #b6bfce; }
 .panel .follow-up { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; margin-top: 10px; cursor: pointer; }
@@ -1476,6 +1494,10 @@ span.change-note { display: block; }
 .follow-up > span { min-width: 0; overflow-wrap: anywhere; }
 .follow-up strong { display: block; color: #f3f5f8; }
 .follow-up strong + span { color: #b6bfce; }
+.follow-up-file { display: flex; align-items: flex-start; gap: 6px; margin-top: 3px; color: #b6bfce; }
+.follow-up-file > img { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.follow-up-file > span { min-width: 0; }
+.follow-up-file.missing { color: #ffd399; }
 .follow-up-draft { display: grid; grid-template-columns: 1fr auto; align-items: start; column-gap: 9px; }
 .follow-up-draft > button { margin-top: 6px; }
 .follow-up-draft > p { grid-column: 1 / -1; margin: 3px 0 0 25px; color: #b6bfce; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1639,7 +1661,7 @@ button.status-look { display: inline-flex; align-items: center; justify-content:
 /* Two lines are always kept in narrow windows, so naming another item never moves the switches. */
 @media (max-width: 559px) { .row-items-name { min-height: 32px; } .row-items-name span { line-height: 15px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
 /* The shortest windows have room for the switches and toolbar only. */
-@media (max-height: 199px) { #composer:has(> #row-items) > #draft-host { display: none; } }
+@media (max-height: 199px) { #composer:has(> #row-items) > :is(#draft-host, #judge-strip) { display: none; } }
 #toolbar > [aria-expanded="true"] { background: #35445b; border-color: #66758b; }
 
 .review-report:focus-visible { outline: 2px solid #89b4fa; outline-offset: -2px; }

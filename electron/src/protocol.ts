@@ -9,11 +9,12 @@ import type { JudgeDetails, JudgeEntry } from '../../backend/src/judge-log.ts';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
-import type { SuggestedTask } from '../../backend/src/store.ts';
-import type { ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
+import type { SuggestedFile, SuggestedTask } from '../../backend/src/store.ts';
+import type { Accepted, ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
 import type { TaskStatus } from './task-status.ts';
+import type { Uses } from './use-log.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -27,7 +28,7 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerdict };
+export type { Accepted, ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerdict };
 /** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
 export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
   id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
@@ -39,7 +40,8 @@ export type TaskOutlook = { task: number;
   /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
   /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
   /** The judge reads the task after those checks. */ reads?: true;
-  /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
+  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way.
+   * `judge`: it is the judge's turn, which reads the task now or has yet to. */ next?: { why: string; judge?: 'reads' | 'waits'; until?: number; short?: string; now?: true };
   /** Why the current verdict is left to you. */ left?: string;
   /** The judge failed too often. */ gaveUp?: true };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
@@ -49,11 +51,11 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, Omit<FollowUp, 'files'>[]>; /** The files those bring, by suggestion. */ suggestedFiles?: Record<number, FollowUp['files']>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; /** What the judge accepted for the user, oldest first. */ accepted?: Record<number, (Accepted & { at: number })[]>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
-export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created'>;
+export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created' | 'files'> & { files?: Omit<SuggestedFile, 'text'>[] };
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
@@ -190,7 +192,7 @@ const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural
   'letter-a-triple-plus-crown','letter-o-triple-plus-crown','letter-a-triple-plus-stepped','letter-o-triple-plus-stepped',
   'letter-a-triple-plus-pulse','letter-o-triple-plus-pulse','letter-a-triple-plus-inline','letter-o-triple-plus-inline'];
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
-export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
+export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','gavel','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
   'chip-sparkle','neural-net','bubble-sparkle','model-badge','pi-child',
   'north-star','open-book','geometric-a','geometric-o','ringed-planet','record','shooting-star','crown',
@@ -579,7 +581,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export const CHANGES = -1;
 /** Older versions also saved answers to an assigned agent, as `reply`. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
-export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'usage', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand; launchJudge?: true };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
@@ -623,15 +625,21 @@ export type UIState = LaunchSelection & {
   judgeMarksDone?: boolean;
   /** What else Pinote may do about a verdict. Without these it is only shown. Completing a task may start the next step of its chain. */
   judgeStartsNext?: boolean;
+  /** So may leaving one to the user as Agent complete, before they accept it. */
+  judgeStartsEarly?: boolean;
   /** The follow-ups it suggests become a chain, in its order, when they are created. */
   judgeLinksFollowUps?: boolean;
   /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
    * and how often without a message from the user. */
   judgeSendsSince?: number; judgeResumes?: boolean; judgeSends?: number;
+  /** An agent that asks is sent back with what it recommends, except about tasks, evals and what it calls dangerous. */
+  judgeAccepts?: boolean;
   /** What to do before that with a session whose prompt cache expired, by the alert session's `cacheMinutes`, and which has at least `judgeExpiredTokens`. It is compacted first without this. */
   judgeExpired?: ExpiredCache; judgeExpiredTokens?: number;
   /** How long the judge's reasons are; up to three sentences without this. */
   judgeReason?: ReasonLength;
+  /** The line above the editor about the judge is off. */
+  judgeStatusHidden?: true;
   /** Accept & mark Done also closes the Pi that has the task. */
   acceptClosesPi?: boolean;
   /** Slash commands saved in tasks, latest first. */
@@ -747,7 +755,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeOff', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeOff', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeStartsEarly', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeAccepts', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason', 'judgeStatusHidden'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;
@@ -796,6 +804,9 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
+/** Whose usage can be read and shown. None is, until it is turned on. */
+export const USAGE_PROVIDERS = ['Claude', 'Codex'] as const;
+export type UsageProvider = typeof USAGE_PROVIDERS[number];
 /** When the selected limit shows at the top of the window. The first is the default. */
 export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
 export type LimitStrip = typeof LIMIT_STRIPS[number];
@@ -814,7 +825,13 @@ export function limitContent(value: unknown): LimitContent | null {
   if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !validLimitMinutes(minutes)) return null;
   return { show: LIMIT_PARTS.filter(part => show.includes(part)), models: models!, minutes: minutes! };
 }
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; limitContent: LimitContent; current: { x: number; y: number; width: number; height: number } };
+/** Kept in window.json under these names. */
+export type UsageSettings = { usageProviders: UsageProvider[]; limitStrip: LimitStrip; limitContent: LimitContent };
+export const DEFAULT_USAGE_SETTINGS: UsageSettings = { usageProviders: [], limitStrip: 'red', limitContent: DEFAULT_LIMIT_CONTENT };
+/** The providers in order, or null when they are invalid. */
+export const usageProviders = (value: unknown): UsageProvider[] | null =>
+  Array.isArray(value) && value.every(provider => USAGE_PROVIDERS.includes(provider)) ? USAGE_PROVIDERS.filter(provider => value.includes(provider)) : null;
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -847,7 +864,7 @@ export type PiPrompt = { name: string; hint: string };
 export type PinoteApi = BackendApi & {
   piPromptNames(): Promise<string[]>;
   piPrompts(): Promise<PiPrompt[]>;
-  usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;
+  usage(provider: UsageProvider): Promise<Result<ClaudeUsage | Usage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */
   rememberPrompts(names: string[]): Promise<void>;
@@ -879,7 +896,8 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip, limitContent: LimitContent): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
+  usageSettings(): Promise<UsageSettings>; saveUsageSettings(settings: UsageSettings): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */
@@ -934,6 +952,8 @@ export type PinoteApi = BackendApi & {
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   perf(records: PerfRecord[]): void;
+  /** Counts what the user opened or did, never what the app does by itself. */
+  logUse<Event extends keyof Uses>(event: Event, name: Uses[Event]): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi } }

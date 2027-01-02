@@ -30,8 +30,8 @@ export function kittySession(t: TestContext) {
   execFileSync('git', ['-C', temp, 'config', 'branch.completion-test.merge', 'refs/heads/main']);
   const cli = (...args: string[]) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', ...args],
     { encoding: 'utf8',
-      // Only the user can start or assign tasks, outside the agent shell.
-      env: args[0] === 'add' || ['start', 'assign', 'create'].includes(args[1]) ? { ...process.env, PI_SESSION_ID: undefined } : process.env }));
+      // Only the user can start tasks, outside the agent shell.
+      env: args[0] === 'add' || ['start', 'create'].includes(args[1]) ? { ...process.env, PI_SESSION_ID: undefined } : process.env }));
   const open = async (request: unknown, entries: any[] = [], reason = 'startup', draft = '', mode = 'tui', sessionId = randomUUID(), startupTurn?: 'busy' | 'finished') => {
     const previous = clients.at(-1);
     if (previous) await previous.handlers.get('session_shutdown')!({ reason: reason === 'reload' || reason === 'new' ? reason : 'quit' }, previous.ctx);

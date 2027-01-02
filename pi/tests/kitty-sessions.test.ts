@@ -141,11 +141,11 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), told = () => client.entries.filter(entry => entry.customType === 'pinote-judge');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   /** The agent stops and is sent back; its session then looks for the reason. */
-  const back = async (before = () => {}) => {
+  const back = async (before = () => {}, answers?: { question: string; answer: string }[]) => {
     await fire('agent_start'); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
     const [{ run }] = LocalStore.stops(database, [task.id]);
     before();
-    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, judgedContent(notes.ownTasks()[0]));
+    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {}, answers }, judgedContent(notes.ownTasks()[0]));
     return LocalStore.sendBack(database, run);
   };
   // Opening the menu has the session read its task again, as the desktop does.
@@ -166,6 +166,12 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   await fire('session_shutdown', { reason: 'quit' });
   client = await open({ task_id: task.id, updated_at: get().updated_at, resume: session }, client.entries, 'startup', '', 'tui', session);
   assert.equal(told().length, 3);
+  // With what it recommended, the fixed text says yes for the user, and what that never covers.
+  await back(undefined, [{ question: 'Update the docs?', answer: 'Yes.' }]);
+  // Before 0.167.0, Pi compared what stands before the first colon, after any "compact:", with the task, and took nothing else.
+  const local = new DatabaseSync(database + '.local.db', { readOnly: true }), waiting = String(local.prepare('SELECT content FROM verdict_acts WHERE sent IS NOT NULL AND taken IS NULL ORDER BY sent DESC').get()!.content); local.close();
+  assert.equal(waiting.replace(/^compact(?:-([^:]+))?:/, '').split(':')[0], 'answers'); await look(); assert.equal(told().length, 4);
+  assert.match(told()[3].content, /as if the user had said yes[^]*never covers creating or saving tasks, running evals, or anything you consider dangerous[^]*"answers":\[\{"question":"Update the docs\?","answer":"Yes\."\}\],"reason":"Tests are missing\."\}$/);
 });
 
 test('an agent sent back to a large expired session goes on once that is compacted, unless the user typed meanwhile or it failed', async t => {
@@ -358,19 +364,10 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   assert.equal(lost()?.[other.id], undefined, 'the selection is written once the lock clears');
 });
 
-test('a session of a former worker resumes as an ordinary one, and a dispatched launch starts nothing', async t => {
+test('a session of a former worker resumes as an ordinary one', async t => {
   const { cli, open } = kittySession(t);
-  const task = cli('agent', 'create', '--text=Once dispatched', '--tag=Project'), launch_id = randomUUID(), session = randomUUID();
-  const { updated_at } = cli('agent', 'assign', String(task.id), '--expected-updated-at', task.updated_at);
-  const turns = (client: Awaited<ReturnType<typeof open>>) => client.entries.filter(entry => entry.options?.triggerTurn).length;
-  const launched = await open({ task_id: task.id, updated_at, dispatch: true, launch_id });
-  assert.deepEqual([launched.selection().selectedId ?? null, turns(launched)], [null, 0]);
-  assert.equal(cli('agent', 'get', String(task.id)).agent_status, 'assigned');
-  const saved = () => [{ type: 'custom', customType: 'pinote-remote-v1', data: { scope: 'local', contextId: 'worker',
-    state: { selectedId: task.id, dispatchedId: task.id, worker: { launch: launch_id, session } } } }];
-  const resume = () => open(undefined, saved(), 'startup', '', 'tui', session);
-  assert.equal((await resume()).selection().selectedId, null, 'The CLI still has it assigned');
-  cli('agent', 'unassign', String(task.id), '--expected-updated-at', updated_at);
-  const resumed = await resume();
-  assert.deepEqual([resumed.selection(), turns(resumed)], [{ selectedId: task.id }, 0]);
+  const task = cli('agent', 'create', '--text=Once dispatched', '--tag=Project'), session = randomUUID();
+  const resumed = await open(undefined, [{ type: 'custom', customType: 'pinote-remote-v1', data: { scope: 'local', contextId: 'worker',
+    state: { selectedId: task.id, dispatchedId: task.id, worker: { launch: randomUUID(), session } } } }], 'startup', '', 'tui', session);
+  assert.deepEqual([resumed.selection(), resumed.entries.filter(entry => entry.options?.triggerTurn).length], [{ selectedId: task.id }, 0]);
 });

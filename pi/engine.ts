@@ -135,7 +135,7 @@ function viewReads(files: readonly string[]) {
     } };
   };
 }
-// The picker and Kitty pickup both run ordinary Start, which the CLI refuses for a task it still has assigned.
+// The picker and Kitty pickup both run ordinary Start, which a CLI before 0.136.0 refuses for a task assigned to an agent.
 export const selectable = (task: { state?: unknown; agent_status?: unknown }) => !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 async function selected(state: State, signal: AbortSignal, run = (args: string[]) => note(args, signal)): Promise<Task | null> {
   if (!state.selectedId) return null;

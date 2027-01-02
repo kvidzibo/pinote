@@ -21,6 +21,7 @@ export type Forecast = { likely: number; low: number; high: number; pace: number
 export type UsageLimit = { used: number; reset: number; seen: number; start: number; full: boolean; stale: boolean;
   forecast: Forecast | null; points: [at: number, used: number][] };
 /** `share` is a percent of the recent local use. */
+/** `needs_input`: from backends before 0.136.0 only. */
 export type UsageAgent = { task: number | null; title: string | null; state: 'working' | 'needs_input' | 'idle'; model: string; context: number; share: number };
 export type UsageShare = { name: string | null; share: number };
 export type Usage = {
@@ -265,7 +266,7 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
     const { open, runs, assigned } = LocalStore.sessionTasks(paths.database, now - WEEK);
     const store = new Store(paths.database, { timeout: 0.1 });
     let notes: Map<number, any>;
-    try { notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
+    try { notes = new Map(store.query('SELECT id,text,tag FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
 
     const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
     for (const use of pi) if (use.at >= now - span) add(recent, use.session, use.weight);
@@ -283,7 +284,7 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
       const use = last.get(session), note = task === null ? undefined : notes.get(task);
       if (use?.provider !== provider) return [];
       return [{ task: note ? task : null, title: note ? note.text.split('\n', 1)[0].slice(0, 1000) : null, model: use.model, context: use.context,
-        state: note?.agent_status === 'needs_input' ? 'needs_input' : working || note?.agent_status === 'working' ? 'working' : 'idle',
+        state: working ? 'working' : 'idle',
         share: recentTotal ? (recent.get(session) ?? 0) / recentTotal * 100 : 0 }];
     }).sort((a, b) => b.share - a.share || Number(a.state === 'idle') - Number(b.state === 'idle'));
 
@@ -296,7 +297,7 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
     let untagged = 0, tracked = 0, children = 0;
     for (const use of piWeek) {
       if (use.child) children += use.weight;
-      // An assigned agent has one task throughout; other sessions count for a task only while they worked on it.
+      // An agent that a Manager launched had one task throughout; other sessions count for a task only while they worked on it.
       const task = assigned.get(use.session) ?? runs.get(use.session)?.filter(run => run.started <= use.at && use.at <= run.finished).at(-1)?.task, note = task === undefined ? undefined : notes.get(task);
       if (!note) continue;
       tracked += use.weight;

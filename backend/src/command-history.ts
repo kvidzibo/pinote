@@ -33,7 +33,7 @@ function lastLineCommand(text: string, prefix: string) {
 export function commandHistory(store: Store, database: string): CommandHistory {
   const recorded = LocalStore.commandRuns(database);
   const since = recorded.length ? Math.min(...recorded.map(run => run.started)) : null;
-  const notes = new Map(store.query("SELECT id,text,state,tag,agent_status FROM notes").map(row => [Number(row.id), row]));
+  const notes = new Map(store.query("SELECT id,text,state,tag FROM notes").map(row => [Number(row.id), row]));
   const tags = new Set(store.query('SELECT name FROM tags').map(row => row.name as string));
   const changes = LocalStore.tagChanges(database);
   /** What a run's tag is called now. One gone without a record gives way to the task's current tag. */
@@ -54,13 +54,12 @@ export function commandHistory(store: Store, database: string): CommandHistory {
   const prefix = commandPrefix(), launches = LocalStore.launches(database), estimates = [];
   // Work an agent resumes after feedback starts from in_progress.
   const starts = store.query(`SELECT e.note_id,e.occurred_at,e.tag,t.value AS text FROM events e JOIN text_versions t ON t.id=e.text_id
-    WHERE e.action='start' AND e.previous_state IS NOT 'in_progress' ORDER BY e.id`), latest = new Map(starts.map(event => [Number(event.note_id), event]));
+    WHERE e.action='start' AND e.previous_state IS NOT 'in_progress' ORDER BY e.id`);
   for (const event of starts) {
     const task = Number(event.note_id), started = Date.parse(event.occurred_at), found = lastLineCommand(event.text, prefix);
     if (!found || Number.isNaN(started) || since !== null && started >= since) continue;
-    // An assigned agent gets no command. It starts its task within two minutes of its launch, or without one when run by hand.
+    // An agent that a Manager launched got no command. It started its task within two minutes.
     if (launches.some(launch => launch.task === task && started >= launch.started && started - launch.started < 120_000)) continue;
-    if (latest.get(task) === event && ['working', 'needs_input', 'complete'].includes(notes.get(task)?.agent_status)) continue;
     estimates.push({ task, tag: event.tag as string | null, started, ...found });
   }
   // The first recorded command starts a moment after its task does: that start is not another run.

@@ -1,8 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, execFile } from 'node:child_process';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
-import { getAgentDir, type StartCommand } from '../../pi/config-path.js';
-import { GuiConfig } from './config.ts';
+import { basename, dirname, join } from 'node:path';
+import type { StartCommand } from '../../pi/config-path.js';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NoteError, type Note } from './store.ts';
@@ -62,19 +61,15 @@ function macosSockets(): string[] {
   }
   return sockets.sort(([a], [b]) => a - b).map(([, target]) => target);
 }
-export async function address(kitty: string, match?: string): Promise<string | null> {
-  for await (const [target] of reachable(kitty, match)) return target;
-  return null;
-}
-// Kitty instances in the order a launch considers them, with their probe's output. `all` includes other displays.
-async function* reachable(kitty: string, match?: string, all = !!match): AsyncGenerator<[target: string, output: string]> {
+// Kitty instances in the order a launch considers them, with what `kitty @ ls` says. `all` includes other displays.
+async function* reachable(kitty: string, all = false): AsyncGenerator<[target: string, output: string]> {
   const { explicit } = kittyAddressEnv();
-  const probe = (target: string) => match ? remote(kitty, target, 'focus-tab', `--match=${match}`) : remote(kitty, target, 'ls');
+  const probe = (target: string) => remote(kitty, target, 'ls');
   // Pinote may outlive the Kitty it inherited KITTY_LISTEN_ON from; then search like without it.
   // A Kitty that answers but refuses the command is still the chosen one, so that error stands.
   if (explicit) try { yield [explicit, await probe(explicit)]; }
   catch (error) {
-    if (!(error instanceof NoteError) || (!match && !error.message.includes(': Error: Failed to connect to '))) throw error;
+    if (!(error instanceof NoteError) || !error.message.includes(': Error: Failed to connect to ')) throw error;
   }
   if (macos()) {
     for (const target of macosSockets()) {
@@ -84,9 +79,9 @@ async function* reachable(kitty: string, match?: string, all = !!match): AsyncGe
   }
   const display = x11Display(); // Read only now: a reachable explicit address does not need it.
   // A Wayland-only launch also has an abstract control socket. Without an
-  // X display, only search for the manager token or a selected task, never a launch target.
+  // X display, only search for a selected task, never a launch target.
   if (!display && !all) return;
-  const matches = display && (match || !all) && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
+  const matches = display && !all && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
   for (const pid of readdirSync('/proc')) {
     if (!/^\d+$/.test(pid)) continue;
     try {
@@ -103,7 +98,7 @@ async function task_pane(id: bigint, database: string): Promise<{ kitty: string;
   const kitty = locate('kitty');
   if (!kitty) return undefined;
   type Window = { id?: number; user_vars?: Record<string, string>; foreground_processes?: { pid?: number; cmdline?: string[] }[] };
-  for await (const [target, output] of reachable(kitty, undefined, true)) {
+  for await (const [target, output] of reachable(kitty, true)) {
     const listed = JSON.parse(output) as { tabs: { windows: Window[] }[] }[];
     const pane = listed.flatMap(os => os.tabs.flatMap(tab => tab.windows)).find(window => window.user_vars?.pinote_task === String(id) &&
       window.foreground_processes?.some(({ pid, cmdline }) => basename(cmdline?.[0] ?? '') === 'pi' && uses_database(pid, database)));
@@ -225,10 +220,8 @@ export const launch_request = (note: Note, prompt: string, folder: string, launc
 // The program is a path, found before the launch: the shell runs that file, never a builtin or a name on the tab's PATH.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
 // Without the handoff the command gets no task, not one Kitty or Pinote was started with.
-// For a dispatch, keep the one-shot launch ID in the wrapper's $0. The
-// worker can verify the tab's root command without inheritable environment.
-export const custom_command = (command: string[], handoff: boolean, launchId?: string) => ['/bin/sh', '-c',
-  `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, launchId ? `pinote-worker-${launchId}` : 'sh', ...command.map(part => `:${part}`)];
+export const custom_command = (command: string[], handoff: boolean) => ['/bin/sh', '-c',
+  `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, 'sh', ...command.map(part => `:${part}`)];
 const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
@@ -240,33 +233,29 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
 export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean,
-  { live, startCommand, ownStartCommand, resume, background }: { live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; background?: true } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
+  { live, startCommand, ownStartCommand, resume, background, launch_id }: { live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; background?: true; launch_id?: string } = {}): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   // A live task carries only a one-use capability, never the phone's prompt or pairing key.
   const launch = live ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, live })
-    : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
     // Keep an explicit start choice separate from the draft, whose placeholders are expanded below.
     : handoff && startCommand ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, startCommand, ownStartCommand })
     // Only this session may select the task, without a new turn. Older Pi extensions ignore the draft but reject a prompt.
     : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume, draft: prompt || undefined })
-    : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
-  // Existing Kitty instances need not share the dispatcher's profile.
-  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
-  const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);
-  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager', background,
+    : handoff ? launch_request(note, prompt, folder, launch_id) : '';
+  await launchInKitty(kitty, folder, title, custom_command([program, ...command.slice(1)], handoff), { launch, background,
     reuse: !!resume && !background }); // A background launch leaves the panes of the user's tabs alone.
 }
 
 type Pane = { id: number; untouched: boolean };
 // A pane with nothing running in a tab of this name: a shell waiting for a command, such as in a tab Kitty restored
-// after a restart, or a failed command held open by the wrapper above. A worker's tab keeps its launch mark.
+// after a restart, or a failed command held open by the wrapper above.
 function idle_pane(output: string, title: string): Pane | undefined {
   type Window = { id: number; pid: number; cmdline?: string[]; at_prompt?: boolean; last_reported_cmdline?: string; foreground_processes?: { pid?: number }[] };
   const listed = JSON.parse(output) as { tabs: { title?: string; windows: Window[]; groups?: { windows: number[] }[] }[] }[];
   for (const tab of listed.flatMap(os => os.tabs)) {
-    if (tab.title !== title && tab.title !== `🤖 ${title}`) continue;
+    if (tab.title !== title) continue;
     for (const { id, pid, cmdline, at_prompt, last_reported_cmdline, foreground_processes: running } of tab.windows) {
       // Another pane may cover this one.
       if (tab.groups?.some(({ windows }) => windows.includes(id) && windows.at(-1) !== id)) continue;
@@ -278,8 +267,7 @@ function idle_pane(output: string, title: string): Pane | undefined {
 }
 
 async function launchInKitty(kitty: string, folder: string, title: string, run: string[],
-  { launch = '', firstTab, worker, background = worker, reuse }: { launch?: string; firstTab?: boolean; worker?: boolean; background?: boolean; reuse?: boolean }) {
-  if (worker) title = `🤖 ${title}`; // Keep the launch mark outside the formatted title's length limit.
+  { launch = '', background, reuse }: { launch?: string; background?: boolean; reuse?: boolean }) {
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
@@ -288,10 +276,10 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   for await (const [found, output] of reachable(kitty)) { target = found; if (reuse) pane = idle_pane(output, title); break; }
   if (target) {
     // Decide focus inside Kitty: a separate ls probe would race switches to another app.
-    const action = background ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
+    const action = background ? ['kitten', join(import.meta.dirname, 'background_tab.py')] : ['launch'];
     // Cover a used shell, which may hold output and suspended jobs. An untouched one is replaced, so the tab closes with Pi.
     const place = pane ? [`--type=${pane.untouched ? 'window' : 'overlay-main'}`, `--match=window_id:${pane.id}`, `--next-to=id:${pane.id}`]
-      : ['--type=tab', ...(firstTab ? ['--location=first'] : []), `--tab-title=${title}`];
+      : ['--type=tab', `--tab-title=${title}`];
     let window: string;
     try { window = await remote(kitty, target, ...action, ...place,
       `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
@@ -335,71 +323,6 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`, 'no response within 5 s');
 }
 
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-function managerBinding(token: string) {
-  if (!uuid.test(token)) throw new NoteError('Invalid queue manager token.');
-  return `PINOTE_QUEUE_MANAGER=${token}`;
-}
-
-// Accept the verification extension and launch tools, then optionally an
-// explicit extension list. The plan cannot replace the queue session.
-function managerArgs(args: unknown): args is string[] {
-  if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string' && !arg.includes('\0'))) return false;
-  if (args[0] !== '-e' || !isAbsolute(args[1] ?? '') || args[2] !== '--tools' || args[3] !== 'read,bash') return false;
-  if (args.length === 4) return true;
-  if (args[4] !== '--no-extensions' || args.length < 7) return false;
-  for (let i = 5; i < args.length; i += 2) {
-    const extension = args[i + 1];
-    if (args[i] !== '-e' || !extension || !(isAbsolute(extension) || extension.startsWith('builtin:'))) return false;
-  }
-  return true;
-}
-
-// Resolve the saved preset on every start, including resume. Neither the
-// renderer nor task data can specify a program, extra arguments or environment.
-async function managerPlan(preset: string | undefined, path: string) {
-  if (!preset) return { args: [], env: [] };
-  const agent = getAgentDir();
-  if (!isAbsolute(agent)) throw new NoteError('Manager presets require an absolute Pi agent directory.');
-  const planner = join(agent, 'extensions/pi-context/bin/pi-context.js');
-  let plan;
-  try {
-    const { stdout } = await exec(process.execPath, [planner, 'launch', `--preset=${preset}`], {
-      cwd: '/', env: { ...process.env, PATH: path }, timeout: 10000, killSignal: 'SIGKILL',
-    });
-    plan = JSON.parse(stdout);
-  } catch {
-    throw new NoteError(`Cannot load Manager preset "${shown(preset)}". Check Pi Context and the saved preset in /pi-context.`);
-  }
-  const fingerprint = plan?.env?.PI_CONTEXT_FINGERPRINT;
-  const args: unknown = plan?.args;
-  if (plan?.env?.PI_CONTEXT_PRESET !== preset || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-      !managerArgs(args))
-    throw new NoteError('Expected a verified Pi Context Manager preset with launch tools read,bash.');
-  // The global cycling list can name providers excluded by this preset.
-  // An empty --models makes Pi use the available models for this session only.
-  if (args.includes('--no-extensions')) args.push('--models', '');
-  return { args, env: [`PI_CODING_AGENT_DIR=${agent}`, `PI_CONTEXT_PRESET=${preset}`, `PI_CONTEXT_FINGERPRINT=${fingerprint}`] };
-}
-
-export async function start_manager_in_kitty(token: string, session: string | null, dataHome: string): Promise<void> {
-  if (session !== null && !uuid.test(session)) throw new NoteError('Invalid saved queue manager session.');
-  const kitty = locate('kitty'), pi = locate('pi');
-  if (!kitty || !pi) throw new NoteError('Starting the queue manager requires Kitty and Pi on PATH or in their usual install locations.');
-  const bundled = join(import.meta.dirname, 'bin');
-  // Only the bundled CLI takes precedence. A Dock launch may also need
-  // fallback directories for Pi or Node; don't override the user's tools.
-  const path = [findExecutable(join(bundled, 'pinote')) && bundled, checkedEnv('PATH'),
-    !findExecutable('pi') && dirname(pi), !findExecutable('node') && dirname(process.execPath)]
-    .filter(Boolean).join(delimiter);
-  const plan = await managerPlan(GuiConfig.load().manager_preset, path);
-  // Scope the handoff to this one command, not the environment of later
-  // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
-  const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, `PATH=${path}`, ...plan.env,
-    pi, ...(session === null ? [] : ['--session-id', session]), ...plan.args], false);
-  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true, reuse: session !== null });
-}
-
 /** Opens the one Pi session for watcher alerts. It takes them from Pinote's queue itself; the command names no task. */
 export async function start_alerts_in_kitty(launch: LaunchOptions & { tabTitle?: string }, session: string | undefined, paths: { data: string; state: string }): Promise<void> {
   const kitty = locate('kitty'), pi = locate('pi');
@@ -414,17 +337,10 @@ export async function start_alerts_in_kitty(launch: LaunchOptions & { tabTitle?:
 export async function focus_pid_in_kitty(pid: number): Promise<boolean> {
   const kitty = locate('kitty');
   if (!kitty) return false;
-  for await (const [target, output] of reachable(kitty, undefined, true)) {
+  for await (const [target, output] of reachable(kitty, true)) {
     const listed = JSON.parse(output) as { tabs: { windows: { id?: number; foreground_processes?: { pid?: number }[] }[] }[] }[];
     const pane = listed.flatMap(os => os.tabs.flatMap(tab => tab.windows)).find(window => window.foreground_processes?.some(process => process.pid === pid));
     if (pane) { await remote(kitty, target, 'focus-window', `--match=id:${pane.id}`); return true; }
   }
   return false;
-}
-
-export async function focus_manager_in_kitty(token: string): Promise<void> {
-  const kitty = locate('kitty');
-  // The fixed shell wrapper retains the binding in its argv while Pi runs.
-  if (!kitty || !await address(kitty, `cmdline:${managerBinding(token)}`))
-    throw new NoteError('The queue manager tab could not be found in Kitty.');
 }

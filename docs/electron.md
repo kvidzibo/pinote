@@ -172,7 +172,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   changed first**, which counts edits, tag changes, starts, due reminders and agent
   updates. An order saved before they were separate applies to both. **In progress** adds:
   - **By status** (**Your turn first** before): in the order of [your statuses](#your-own-statuses), as shipped
-    **Your turn**, **Review**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
+    **Your turn**, **Review**, **Judging**, **Judge · waiting**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
@@ -217,7 +217,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
-**Editor**, **Window** and **Data** for the app, and **Pi**, **Watchers**
+**Editor**, **Window**, **Usage** and **Data** for the app, and **Pi**, **Watchers**
 and **Phone** for what Pinote connects to. In narrow windows the sidebar
 shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
@@ -598,7 +598,7 @@ the same button in the task editor exports the text as edited, saved or not.
 
 ### Agent tasks
 
-Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-tasks).
+Agents can [add tasks and report on them](usage.md#agent-created-tasks).
 
 - A grey robot marks a task an agent created. Its [page](#task-page) shows the creator session and the
   related task number when known. Tasks a Pi agent adds stay unstarted and unselected.
@@ -609,9 +609,8 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
   neutral for closed or unavailable. The enabled PR watcher supplies added and
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
-- Electron no longer assigns tasks to agents or runs a queue manager. If a task is still assigned,
-  `pinote agent unassign ID --expected-updated-at REVISION` frees it, with the `updated_at` that
-  `pinote show ID` prints.
+- Tasks can no longer be assigned to agents. With backend 0.136.0+, one that still was is an
+  ordinary task.
 
 ### Task actions
 
@@ -1037,12 +1036,15 @@ on the task's last line or set as Start command:
 
 ### Usage
 
-Click the toolbar gauge or **Menu → Usage** and select **Claude** or **Codex**. Electron remembers
+Turn on **Claude**, **Codex** or both in **Settings → Usage**. Both are off at first, also after an
+update: then Pinote reads no usage, and the toolbar gauge and the limit at the top of the window are hidden.
+
+Click the toolbar gauge or **Menu → Usage**. With both on, select one there. Electron remembers
 the selection. Each available limit has a tank, shortest first. Solid is used, faint is the forecast
 at reset. Yellow means close to the limit, red with `!` that it runs out before reset, red with a bar
 that it is reached. A dashed outline means a reading is missing or stale.
 
-**Settings → Window → Usage limit** shows the shortest available limit at the top of the window:
+**Settings → Usage → Usage limit** shows the shortest available limit at the top of the window:
 always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with
 a filter) leave it out. **Usage limit shows** sets what follows the used share:
 
@@ -1054,7 +1056,7 @@ a filter) leave it out. **Usage limit shows** sets what follows the used share:
   and on the Usage page. 5 to 300, 30 by default. Another value needs backend 0.110.0+
   if you use an external one, as do the models.
 
-These options are saved as `limitContent` in `window.json` in Electron's data directory.
+Usage settings are saved in `window.json` in Electron's data directory.
 
 **Account limits** come from the provider. The forecast projects the current pace until reset.
 The safe pace would use exactly the remaining allowance. Use on other devices can count against
@@ -1122,7 +1124,9 @@ These are the shipped statuses. You can [change them](#your-own-statuses).
 | --- | --- |
 | **Your turn · 12m** (amber) | The alert session asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
 | **Review** (green) | The [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
-| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, or an alert that an agent gets |
+| **Judging** (blue) | The [judge](#judge) reads it now |
+| **Judge · waiting** (grey) | It comes next, or the judge waits for its usage limit or its next try |
+| **Waiting** (grey) | Something comes by itself: PR checks, a merge or another step of Pinote, or an alert that an agent gets |
 | **Working · 4m** (blue) | Its agent or the alert session works on it |
 
 The first of these that is true counts:
@@ -1153,7 +1157,7 @@ just stopped, without an alert or a verdict, has no line. **Reason** in **Settin
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
 and the time. A status of yours without a time, such as **Review**, keeps its words. A full row leaves out the words where you have
-nothing to do, as in **Working** and **Waiting**. An agent whose turn ended while a
+nothing to do, as in **Working**, **Judging** and **Waiting**. An agent whose turn ended while a
 [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
 counts as working (pi-note 0.147.1+). Hide the status in **Settings → Actions**. The **Status** filter in the
 tag filter applies to both lists and resets on restart.
@@ -1171,7 +1175,7 @@ task page, the **Status** filter and the order **By status** follow it.
 - Under each status is what it shows for. Click one, such as **CI running**, to move it to another status.
 - Drag a handle, or press **↑/↓** on it, to change the order of **By status**.
 - **New status** adds one, up to 30. Deleting one asks where its situations go; the last one stays.
-  **Restore default statuses…** brings back the four shipped ones and deletes yours.
+  **Restore default statuses…** brings back the shipped ones and deletes yours.
 
 Which situation counts, and where a click goes, is fixed: in another order, a status could be false. The tab
 lists both. Icons you chose for **Status** before this tab existed are kept. Once you change a status,
@@ -1209,6 +1213,17 @@ task page, with **(default)** in its tooltip if the task only follows Default. I
 on the page once there is a verdict. When the agent works again, the row shows the gavel again.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
+
+A line above the editor always shows what the judge is doing, also on pages that leave the editor visible:
+
+- On the left is the current step with its task, such as **Judging**, **Merging PR #121**, **Sending agent back**, **Next** or
+  **Waiting for checks**. **Waiting for a fix** means that checks failed or a PR has a conflict. Blue is under
+  way, grey waits, and amber is a retry or the model's usage limit. **+2 waiting** counts the other tasks that wait for
+  the judge or Pinote; the tooltip lists them with their full reasons. Click it for the [judge log](#judge-log).
+- On the right is the last verdict, or **Not judged** when the judge failed. It is **outdated** once it no longer counts,
+  for example because the agent works again. Click it to open it in the judge log. Windows narrower than 700 px leave out its task and age.
+
+Turn it off with **Show judge status** in [Settings → Pi → Judge](#configuration). It is also hidden while **Judge** is off there.
 
 The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
 receives, plus:
@@ -1252,13 +1267,15 @@ Each action has its own setting in [Settings → Pi → Judge](#configuration), 
 | **Merge approved PRs** | You [merge](#merging-approved-prs) |
 | **When finished → Done** | The task becomes [Agent complete](#when-everything-is-merged), as does one with a report to read in any case |
 | **Start next chain step** | You choose [**Start next**](#task-chains). Only shown with **Done** |
+| **Start next before review** | The chain waits until you accept a task left as Agent complete |
 | **Link follow-ups** | [Suggested follow-ups](#suggested-follow-ups) become separate tasks |
 | **Send agent back** | **Agent can go on** is only shown |
+| **Accept suggestions** | A task whose agent asks something **Needs you**, also if it [recommends an answer](#accept-suggestions) |
 | **Resume closed session** | A task whose Pi session is closed **Needs you** instead of being sent back |
 | **Most send-backs** | 3: how often an agent is sent back without a message from you |
 | **Expired cache** | **Compact first**: a large session whose prompt cache expired is [compacted](#expired-cache) before it goes on |
 
-The last three need **Send agent back**, and are only shown with it.
+The last four need **Send agent back**, and are only shown with it.
 
 **All are off until you turn them on, also after an update.** Earlier versions sent agents back, resumed
 their sessions and started chain steps by themselves. Now they only
@@ -1281,6 +1298,31 @@ These rules always hold:
 - **Limits:** after **Most send-backs**, **Agent can go on** changes to **Needs you**. So it does when the session cannot
   be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
+
+##### Accept suggestions
+
+When an agent stops with a question and recommends an answer, Pinote says yes for you, and the agent goes on. An offer such as
+"Shall I also update the docs?" counts as a recommendation. The task still **Needs you** if one of its questions
+
+- comes without a recommendation, or needs something only you know or can do,
+- is about running evals, also free ones,
+- is about something the agent calls dangerous or risky, or says cannot be undone,
+- is one you wanted to decide, or is about a plan, mockup or report you asked to see.
+
+So does a task whose agent's last reply is too long for the judge to read whole.
+
+Questions about creating tasks are never answered: they become [suggested follow-ups](#suggested-follow-ups).
+
+The judge, a model, decides which questions these are, and can be wrong. The agent is therefore also told what the yes never covers.
+
+**Accepted for you** on the task's page lists each question with its answer and time, while the agent works, once the task is
+Agent complete, and in the archive. It lists only what the agent was told. The [judge log](#judge-log) has the message to the agent.
+
+Each time counts as one of **Most send-backs**. The setting counts for verdicts from after you turned it on, also about a
+question asked before. Turning it off takes back answers the agent has not got yet.
+
+Needs pi-note 0.167.0+ in the task's session: an older one doesn't take the answers, and the task **Needs you**. With an external
+backend, it needs Pinote 0.137.0+; until then, such tasks need you.
 
 ##### Expired cache
 
@@ -1324,6 +1366,11 @@ report you have yet to read.
   Pinote 0.134.0+ with an external backend.
 - A task the agent drafted in a code block is copied word for word, if the judge names it by the first line of the block.
   The list shows its beginning; the arrow beside it shows the rest.
+- Local images and Markdown files the agent lists with such a draft come with it, also if the judge words the task itself.
+  They are links or images with a path from `/` or `~` or a `file:///` address, below the draft or in an introduction that
+  says they are attached. Pinote copies up to 20 images and 10 Markdown files as it saves the verdict, so they may be gone
+  from `/tmp` when you accept. The list names them, and those it could not attach with the reason; the created task names
+  these too. Needs Pinote 0.139.0+ with an external backend.
 - Nothing is created twice. **Undo** brings the task back and keeps the created ones.
 - The judge's card and the details in the [Archive](#archive) list them under **Follow-ups**. The judge log says what was
   suggested and created, and `app.log` the same by number.
@@ -1397,11 +1444,17 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
+  If another task of its [chain](#task-chains) is in **Review** or **Your turn**, accepting one from its page, ring or
+  action menu then opens that task's page, unless another page or dialog is open.
+  With **Start next before review** on, the next step of its [chain](#task-chains) starts without waiting for you,
+  if its own **Judge** is on. Other tasks in the same step must be done or Agent complete, too. A next task that
+  did not start waits for **Start next**. Requesting changes later does not stop the tasks already started.
+  Needs Pinote 0.138.0+ with an external backend.
 - **Done:** Except for a task with [a report to read](#suggested-follow-ups), Pinote completes the task and creates the [follow-ups](#suggested-follow-ups) the judge finds important, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
   it. With **Start next chain step** on, the next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
   a **Start command** or [autostart](#configuration); otherwise its tab waits for you.
 
-A chain step you complete or accept yourself starts nothing: choose [**Start next**](#task-chains).
+A chain step you complete or accept yourself starts nothing. If the next step has not started yet, choose [**Start next**](#task-chains).
 
 #### Tasks finished by the agent
 
@@ -1590,7 +1643,6 @@ Right-click the button to choose those options for every task and start them, an
 **Also apply to later steps** for the tasks after them. **Differs** marks an option
 that is not the same in all of them; picking one replaces it in each.
 
-- A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
   started and a notice names it; no folder chooser opens. Start it from its row. An
@@ -1649,16 +1701,19 @@ the task unless another Pi pane in the tab already holds it.
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions, such as `claude-bridge`, work; an external backend needs Pinote 0.129.1+. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
+| Show judge status | On by default; needs a judge model. The [line above the editor](#judge) that says what the judge is doing, how many tasks wait for it and what it decided last. |
 | Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. With **Done**, Pinote also creates the [follow-ups](#suggested-follow-ups) it finds important. See [the difference](#when-everything-is-merged). |
 | Start next chain step | Off by default; needs **When finished** set to **Done**. Starts the next tasks of the chain that have Judge on. |
+| Start next before review | Off by default. Does the same once a task becomes **Agent complete**, also one with a report to read, before you accept it. Needs Pinote 0.138.0+ with an external backend. |
 | Send agent back | Off by default, also after an update: the judge only shows its verdict. On, an agent that can go on gets the reason in its Pi session. See [what Pinote may do](#what-pinote-may-do). |
+| Accept suggestions | Off by default; needs **Send agent back**. Says yes for you when the agent asks and recommends an answer, except about tasks, evals and what it calls dangerous. See [accept suggestions](#accept-suggestions). |
 | Resume closed session | Off by default; needs **Send agent back**. Resumes the Pi session in the background for that. |
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
 | Expired cache, From size | **Compact first** (default), **Ask me** or **Continue anyway**, for a session of 100 thousand tokens or more that was unused for longer than **Cache lifetime**. Need **Send agent back**. See [expired cache](#expired-cache). |
 | Cache lifetime | 60 minutes by default. A session unused for longer no longer counts as cached: **Expired cache** goes by it, and **Judge decides** under **Agent tasks** does not wake it. Needs a judge model. Pi's cache warming counts as use. |
-| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
+| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

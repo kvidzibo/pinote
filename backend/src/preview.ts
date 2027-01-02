@@ -34,10 +34,14 @@ function attach(text: string, hash: string, alt: string, kind: 'preview' | 'imag
   return validate_text(last?.type === 'fence' ? append(last.markup) : appended);
 }
 
+/** `copy`: the content of a file, if it is known already. `check`: refuses an opened file before it is read. */
+export type Source = { copy?: Uint8Array; check?(opened: number): void };
 // Read a bounded snapshot before taking the display or database lock.
-function readSource(path: string, max = MAX_IMAGE_BYTES, kind = 'image'): Buffer {
+function readSource(path: string, max = MAX_IMAGE_BYTES, kind = 'image', { copy, check }: Source = {}): Buffer {
+  if (copy) return Buffer.from(copy);
   const fd = openSync(expandHome(path), constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    check?.(fd);
     const stat = fstatSync(fd);
     if (!stat.isFile() || !stat.size || stat.size > max)
       throw new NoteError(`Use a nonempty ${kind} file of at most ${max / 1024 / 1024} MiB.`);
@@ -73,9 +77,9 @@ function jpegEnds(bytes: Buffer): boolean {
 }
 
 /** An ordinary image in any stored format, labelled by its file name. */
-export async function readImage(path: string): Promise<Preview> {
+export async function readImage(path: string, source?: Source): Promise<Preview> {
   checkCancelled();
-  const bytes = readSource(path), { mime } = imageInfo(bytes);
+  const bytes = readSource(path, MAX_IMAGE_BYTES, 'image', source), { mime } = imageInfo(bytes);
   // Only PNG has a decoder here; for the others, detect files cut short.
   if (mime === 'image/png') await decodePng(bytes);
   else if (mime === 'image/gif' ? bytes.at(-1) !== 0x3b
@@ -86,11 +90,11 @@ export async function readImage(path: string): Promise<Preview> {
 }
 
 /** A Markdown file, linked by its file name. */
-export function readMarkdown(path: string): Preview {
+export function readMarkdown(path: string, source?: Source): Preview {
   checkCancelled();
   const name = basename(path);
   if (!/\.md$/i.test(name)) throw new NoteError(`Only .md files can be attached: ${name}`);
-  const bytes = readSource(path, MAX_MARKDOWN_BYTES, 'Markdown');
+  const bytes = readSource(path, MAX_MARKDOWN_BYTES, 'Markdown', source);
   let valid = !bytes.includes(0);
   try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { valid = false; }
   if (!valid) throw new NoteError(`Not a UTF-8 text file: ${name}`);

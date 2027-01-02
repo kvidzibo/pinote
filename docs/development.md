@@ -46,7 +46,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
 | Changed path | Jobs |
 | --- | --- |
-| `backend/**`, `pi/config-path.js`, `pi/extension/changes-message.ts`, `pi/extension/codex-limits.ts`, `pi/extension/local-store.ts`, `pi/extension/pr-events.ts`, `pi/extension/worker-usage.ts`, `pi/field-values.ts`, `pi/forgejo-instances.js`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js`, `pi/task-title.ts` | `backend`, `desktop`, `pi`, `electron`, `macos` |
+| `backend/**`, `pi/config-path.js`, `pi/extension/changes-message.ts`, `pi/extension/codex-limits.ts`, `pi/extension/local-store.ts`, `pi/field-values.ts`, `pi/forgejo-instances.js`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js`, `pi/task-title.ts` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | Other `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |
@@ -94,8 +94,10 @@ in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
 and `test-load.ts`. When the two `Test shard` steps drift more than 20 seconds
 apart, move files between them in `tests.yml`. The import drops inherited `PI_*`
 and `PINOTE*` variables, so keep it when running single files inside a Pi
-session. Only files run in parallel, five at a time in CI, and nearly all of
-their time is spent in `note` processes: keep a file below about 30 seconds.
+session. `npm test` in `electron/` uses the same file: there, pass
+`--import ../pi/tests/clean-env.mjs`. Only files run in parallel, five at a time
+in CI, and nearly all of their time is spent in `note` processes: keep a file
+below about 30 seconds.
 
 `electron/tests/run-e2e.mjs` lists the Electron E2E suites, longest first, and
 runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
@@ -183,7 +185,6 @@ for SVG previews. They make no model requests.
 
 ```sh
 npm --prefix backend ci --ignore-scripts
-npm --prefix pi ci --ignore-scripts
 npm --prefix electron ci --ignore-scripts
 npm --prefix electron run setup
 npm --prefix electron run check && npm --prefix electron test
@@ -196,7 +197,9 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 ```
 
 `ci --ignore-scripts` installs locked npm packages without lifecycle scripts;
-`setup` prepares the bundled backend and downloads Electron.
+`setup` prepares the bundled backend, installs `pi/` and downloads Electron.
+It updates `pi/` with `npm install --no-save`, because `npm ci` would first delete
+the modules a starting Pi session loads from this checkout.
 
 `test:e2e` builds, then runs every suite once, on the screen CI uses for it; that
 takes about a minute. On constrained hosts, set `E2E_JOBS`. Never run it twice at
@@ -291,6 +294,22 @@ cases. It groups by operation or handler where available and does not add slow
 cases to counts or totals already covered by summaries. Percentiles combined
 from histograms are approximate. The time filter uses each entry's timestamp,
 so a summary at the boundary can include activity from before the range.
+
+### Use log
+
+Electron writes one line to `app.log` for each page or Settings tab the user
+opens and each task action they use, such as `Used page review`,
+`Used settings usage` or `Used action start`. The names are fixed in
+`electron/src/use-log.ts`, and the main process drops any other, so no task
+content gets in. Every custom action counts as `custom`. What the app opens by
+itself, such as the report of tasks received from a phone or the tab Settings
+opens on, is not logged. Opening a page through a task action writes both lines.
+
+`app.log` is not rotated. To rank everything by use:
+
+```sh
+grep -hoE 'Used (page|settings|action) [a-z-]+$' ~/.local/state/pinote/electron/*/app.log | sort | uniq -c | sort -rn
+```
 
 ## Android app
 

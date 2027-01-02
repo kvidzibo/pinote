@@ -1,12 +1,13 @@
 // The shared usage gauge and page, with live local Codex data and canned Claude readings.
 import { codexStream } from '../../pi/extension/codex-limits.ts';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { launchApp } from './launch.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { closeApp } from './close-app.mjs';
+import { DEFAULT_LIMIT_CONTENT, DEFAULT_USAGE_SETTINGS } from '../src/protocol.ts';
 
 const root = await mkdtemp(join(tmpdir(), 'pinote-usage-e2e-'));
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'), NO_AT_BRIDGE: '1', GIO_USE_VFS: 'local', GSETTINGS_BACKEND: 'memory' };
@@ -30,14 +31,29 @@ try {
   const answer = result => app.evaluate(({ ipcMain }, result) => { ipcMain.removeHandler('usage'); ipcMain.handle('usage', () => result); }, result);
   const gauge = page.locator('#toolbar .usage-control'), dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
   const says = text => page.waitForFunction(text => document.querySelector('#toolbar .usage-control').getAttribute('aria-label').includes(text), text);
-  await page.locator('.task-row').nth(1).waitFor(); await says('no reading yet');
+  await page.locator('.task-row').nth(1).waitFor();
+  // No provider is on at first: no gauge and no reading, until Settings turns one on.
+  // Settings cannot be saved until the window is placed.
+  const save = settings => page.evaluate(settings => window.pinote.saveUsageSettings(settings), settings);
+  for (const end = Date.now() + 5000; ;) try { await save(DEFAULT_USAGE_SETTINGS); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
+  const settingsTab = async () => { await page.locator('#toolbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('#settings-tab-usage').click(); };
+  const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
+  const provider = name => page.locator('#settings-pane-usage').getByRole('checkbox', { name, exact: true });
+  const stored = async () => JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8'));
+  const storedProviders = async expected => { for (const end = Date.now() + 5000; JSON.stringify((await stored()).usageProviders) !== JSON.stringify(expected);) { assert.ok(Date.now() < end, 'The providers are saved'); await new Promise(done => setTimeout(done, 50)); } };
+  await settingsTab(); for (const name of ['Claude', 'Codex']) { await provider(name).and(page.locator(':enabled')).waitFor(); assert.equal(await provider(name).isChecked(), false); }
+  assert.equal(await gauge.isVisible(), false); await assert.rejects(page.evaluate(() => window.pinote.usage('Claude')), /Claude is off/);
+  const cached = async () => (await readdir(env.XDG_STATE_HOME, { recursive: true })).some(name => name.includes('claude-usage-')); assert.equal(await cached(), false);
+  // Settings arranges the gauge also while it is off.
+  await page.locator('#settings-tab-editor').click(); await page.locator('#settings-pane-editor .toolbar-preview .usage-control').first().waitFor(); await page.locator('#settings-tab-usage').click();
+  await provider('Codex').check(); await storedProviders(['Codex']); await says('Codex usage');
+  await provider('Claude').check(); await storedProviders(['Claude', 'Codex']); await back(); await gauge.waitFor(); await says('Claude usage: no reading yet');
   // The list can appear before the first reading ends. Readings queue, so another one ends after it.
   // The minutes reach the real backend, and its reading comes back.
   const minutes = () => page.evaluate(async () => { const reading = await window.pinote.usage('Claude'); return reading.ok ? reading.result.recent.minutes : reading.error.message; });
-  const count = minutes => page.evaluate(minutes => window.pinote.saveWindowSettings({}, 'window', 'above', 'red', { show: ['pace', 'safe', 'forecast', 'agents', 'models'], models: 2, minutes }), minutes);
-  assert.equal(await minutes(), 30);
-  // Settings cannot be saved until the window is placed.
-  for (const end = Date.now() + 5000; ;) try { await count(60); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
+  const count = minutes => save({ ...DEFAULT_USAGE_SETTINGS, usageProviders: ['Claude', 'Codex'], limitContent: { ...DEFAULT_LIMIT_CONTENT, minutes } });
+  assert.equal(await minutes(), 30); assert.equal(await cached(), true);
+  await count(60);
   assert.equal(await minutes(), 60); await count(30);
   // A weekly primary is the only tank. The real backend supplies the chart, not local tokens.
   const previous = process.env.PI_CODING_AGENT_DIR;
@@ -88,9 +104,8 @@ try {
 
   // The 5h limit at the top of the window: only when red by default, and it opens the same page.
   const strip = page.locator('#app > .limit-strip'), height = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().height);
-  const choose = async name => { await page.locator('#toolbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('tab', { name: 'Window', exact: true }).click();
+  const choose = async name => { await settingsTab();
     const choice = page.getByRole('radiogroup', { name: 'Usage limit at the top of the window', exact: true }).getByRole('radio', { name, exact: true }); await choice.check(); };
-  const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
   await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await strip.isVisible(), false); const before = await height();
   await answer(reading(60, [[first, 90], [second, 10, 'idle']], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
   assert.match(await strip.getAttribute('aria-label'), /^Claude 5h 60% used · pace 10%\/h · safe 25%\/h · 1 active · Opus 5\.6 ~80% · Sonnet 5 ~15%, runs out ~\d\d:\d\d · resets \d\d:\d\d\. Open Claude usage$/);
@@ -103,7 +118,7 @@ try {
   // What it shows is configurable, and extras leave a window without room for them, models first.
   await choose('Always'); const shows = page.getByRole('group', { name: 'Usage limit shows', exact: true });
   for (const name of ['Safe pace', 'Forecast and reset']) await shows.getByRole('checkbox', { name, exact: true }).uncheck();
-  const saved = async () => JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitContent;
+  const saved = async () => (await stored()).limitContent;
   await page.getByRole('spinbutton', { name: 'Models named', exact: true }).fill('1'); await page.getByRole('spinbutton', { name: 'Minutes counted', exact: true }).fill('60');
   const label = /^Claude 5h 50% used · pace 10%\/h · 1 active · Opus 5\.6 ~80%\. Open/;
   for (const end = Date.now() + 5000; (await saved())?.minutes !== 60;) { assert.ok(Date.now() < end, 'The settings are saved'); await new Promise(done => setTimeout(done, 50)); }
@@ -112,8 +127,15 @@ try {
   const extras = count => page.waitForFunction(count => [...document.querySelectorAll('.limit-strip .extra')].filter(node => !node.hidden).length === count, count);
   await resize(600); await extras(2); await resize(300); await extras(1); await resize(600); await extras(2);
   await choose('Never'); await strip.waitFor({ state: 'hidden' }); await back();
-  assert.equal(JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitStrip, 'never');
+  assert.equal((await stored()).limitStrip, 'never');
 
-  await gauge.click(); await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Task ${first}`, exact: true }).waitFor();
+  await gauge.click(); await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Task ${first}`, exact: true }).waitFor(); await page.keyboard.press('Escape');
+  // The page offers only providers that are on, and says so when none is.
+  await page.getByRole('dialog', { name: `Task ${first}`, exact: true }).waitFor({ state: 'detached' }); await dialog.getByRole('button', { name: 'Usage settings…' }).click();
+  await provider('Claude').uncheck(); await storedProviders(['Codex']); await back(); await says('Codex usage');
+  assert.deepEqual(await dialog.getByRole('radio').evaluateAll(inputs => inputs.filter(input => input.checkVisibility()).map(input => input.value)), ['Codex']);
+  await dialog.getByRole('button', { name: 'Usage settings…' }).click(); await provider('Codex').uncheck(); await storedProviders(undefined); await back();
+  await dialog.getByText('No provider is on.').waitFor(); assert.equal(await dialog.getByRole('radio').first().isVisible(), false);
+  await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await gauge.isVisible(), false); assert.equal((await stored()).limitStrip, 'never');
   assert.deepEqual(errors, []); passed = true;
 } finally { await closeApp(app); if (passed) await rm(root, { recursive: true, force: true }); else console.log('Kept', root); }

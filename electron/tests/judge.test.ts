@@ -108,10 +108,11 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   t.mock.timers.enable({ apis: ['Date'], now });
   const allowed: Partial<ReturnType<JudgeRunner['settings']>> = { startsNext: true, sendsSince: 0, resumes: true };
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [], merged: MergeRequest[] = [];
+  let answers: { question: string; answer: string }[] | undefined;
   const runner: JudgeRunner = { database, settings: () => ({ model: 'bridge/large', mergesSince, marksDone, length: 'short', ...allowed, on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => { if (locked) throw new Error('database is locked'); return linked; }, recheck: () => { did.push('recheck'); }, log: line => lines.push(line), now: () => now,
-    judge: async ({ id, run, content, ...request }) => !validParams('judge', { id, run, content, ...request }) ? { changed: false, failure: 'Invalid.' } : down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state !== 'merged' ? [[url, head!]] : [])), diffs: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, 'digest']] : [])), ...(toRead && { toRead }) }, content), verdict: answer }),
+    judge: async ({ id, run, content, ...request }) => !validParams('judge', { id, run, content, ...request }) ? { changed: false, failure: 'Invalid.' } : down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', answers: request.accepts && answers, model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state !== 'merged' ? [[url, head!]] : [])), diffs: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, 'digest']] : [])), ...(toRead && { toRead }) }, content), verdict: answer }),
     merge: async (request, signal) => { merged.push(request); did.push(['merge', request.url]); revoke?.(); return signal.aborted ? { waits: 'no longer wanted' } : merges; },
-    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); return true; },
+    complete: async request => { requests.push(request); did.push('done'); if (request.early) revoke?.(); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); return true; },
     resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted, fixed: () => false };
   let { tick, withdraw } = judgeRunner(runner);
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
@@ -227,10 +228,23 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   // Each action has its own switch, asked again right before it. Without them a verdict is only shown.
   allowed.startsNext = false; done = { changed: true, id: 1, next: [{ id: 2, created_at: 'then' }] }; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.match(lines.at(-1)!, /^Task 2 not started: .*off in the settings$/);
   { const { step, task, why } = LocalStore.tries(database)[0].steps.at(-1)!; assert.deepEqual([step, task], ['not_started', 2]); assert.match(why!, /off in the settings$/); }
+  // A task left to the user has its own switch for that.
+  allowed.startsEarly = true; await judged('finished'); await acts(); assert.ok(!('early' in requests.at(-1)!), 'Not for one that is Done');
+  marksDone = false; done = { ...done, early: true }; await judged('finished'); assert.deepEqual(await acts(), ['done', ['start', 2]]); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true, early: true }); assert.ok(validParams('judge_done', requests.at(-1)!)); marksDone = true;
+  marksDone = false; revoke = () => LocalStore.recordInput(database, 1, now, true); await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.match(lines.at(-1)!, /^Task 2 not started: .*went on with task 1$/); revoke = undefined; marksDone = true;
+  // Done beside one that waits for the user needs both switches, also once the next tasks start.
+  allowed.startsNext = true; allowed.startsEarly = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.match(lines.at(-1)!, /^Task 2 not started: .*before the review is off/); allowed.startsNext = false;
   delete allowed.sendsSince; LocalStore.recordInput(database, 1, now, true); await judged('send_back'); assert.deepEqual(await acts(), []); const count = lines.length; assert.match(lines.at(-1)!, /not acted on: sending agents back is off/);
   assert.deepEqual(await acts(), []); assert.equal(lines.length, count, 'Logged once'); assert.equal(verdict()[0], 'send_back');
   allowed.sendsSince = now; open(1); assert.deepEqual(await acts(), [], 'A verdict from before that');
   await judged('send_back'); assert.deepEqual(await acts(), ['notify']); delete allowed.sendsSince; withdraw(); assert.equal(take(), undefined, 'Switched off meanwhile'); allowed.sendsSince = 0;
+  // What the agent recommends is only accepted while the user allows it.
+  answers = [{ question: 'Update the docs?', answer: 'Yes.' }]; const told = () => LocalStore.takeSentBack(database, 1, file)?.answers;
+  LocalStore.recordInput(database, 1, now, true); await judged('send_back'); await acts(); assert.equal(told(), undefined); allowed.accepts = true;
+  await judged('send_back'); assert.deepEqual(await acts(), ['notify']); allowed.accepts = false; withdraw(); assert.equal(told(), undefined, 'Switched off meanwhile'); pass(30_001);
+  assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /not acted on: accepting suggestions is off/); allowed.accepts = true;
+  assert.deepEqual(await acts(), ['notify']); assert.match(lines.at(-1)!, /recommendation accepted for 1 question$/); assert.deepEqual(told(), answers); answers = undefined;
+  LocalStore.recordInput(database, 1, now, true);
   const swap = (changed: Partial<JudgeRunner>) => { ({ tick, withdraw } = judgeRunner({ ...runner, ...changed })); };
   await judged('send_back'); await acts(); tasks = [{ ...task, editing: true }]; on = false; withdraw(); assert.equal(take(), undefined, 'Also while it is edited'); tasks = [task]; on = true;
   LocalStore.recordInput(database, 1, now, true);

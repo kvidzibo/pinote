@@ -30,7 +30,8 @@ const api: PinoteApi = {
   kittySettings: () => ipcRenderer.invoke('kitty-settings'),
   saveKittySettings: (settings, raw) => ipcRenderer.invoke('save-kitty-settings', settings, raw),
   windowSettings: () => ipcRenderer.invoke('window-settings'),
-  saveWindowSettings: (startup, imageView, pinPlace, limitStrip, limitContent) => ipcRenderer.invoke('save-window-settings', startup, imageView, pinPlace, limitStrip, limitContent),
+  saveWindowSettings: (startup, imageView, pinPlace) => ipcRenderer.invoke('save-window-settings', startup, imageView, pinPlace),
+  usageSettings: () => ipcRenderer.invoke('usage-settings'), saveUsageSettings: settings => ipcRenderer.invoke('save-usage-settings', settings),
   phoneLink: () => ipcRenderer.invoke('phone-link'),
   setLiveTasks: enabled => ipcRenderer.invoke('set-live-tasks', enabled),
   sendToPhone: tasks => ipcRenderer.invoke('send-to-phone', tasks),
@@ -66,6 +67,6 @@ const api: PinoteApi = {
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),
   cancelClose: () => ipcRenderer.invoke('cancel-close'),
-  perf: records => ipcRenderer.send('perf', records),
+  perf: records => ipcRenderer.send('perf', records), logUse: (event, name) => ipcRenderer.send('use', event, name),
 };
 contextBridge.exposeInMainWorld('pinote', Object.freeze(api));

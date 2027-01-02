@@ -1,5 +1,4 @@
 import { statSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { accountUsage, claudeUsage } from './usage.ts';
 import { commandHistory } from './command-history.ts';
@@ -20,14 +19,14 @@ import { ModelError } from './ask-model.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
-import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
+import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; readonly reason?: string; constructor(code: string, message: string, reason?: string) { super(message); this.code = code; this.reason = reason; } }
 const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge request.'); };
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], judge_log: [], judge_try: ['try'], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], judge_tick: ['id', 'run', 'suggestion', 'ticked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], judge_log: [], judge_try: ['try'], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], judge_tick: ['id', 'run', 'suggestion', 'ticked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const judgedPR = (v: any) => isObject(v) && exact(v, ['url', 'state', ...['checks', 'head'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
   ['open', 'merged', 'closed'].includes(v.state) && ['passed', 'none', undefined].includes(v.checks) && (v.checks !== undefined) === (v.state === 'open') && (v.head === undefined || /^[0-9a-f]{40,64}$/.test(v.head));
 const mergedPR = (v: any) => isObject(v) && exact(v, ['url', ...['merge', 'checks'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
@@ -94,17 +93,12 @@ export function validate(request: any): [string, Record<string, any>] {
   if ((op === 'claude_usage' || op === 'codex_usage') && Object.hasOwn(p, 'minutes')) allowed = [...allowed, 'minutes'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
   if (op === 'add' && Object.hasOwn(p, 'tags')) allowed = ['text', 'tags', ...(Object.hasOwn(p, 'link') ? ['link'] : [])];
-  if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
-  if (op === 'agent_action') {
-    if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
-    else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
-  }
-  if ((op === 'transition' && p.action === 'done' || op === 'agent_action' && p.action === 'accept') && Object.hasOwn(p, 'closePi')) allowed = [...allowed, 'closePi'];
+  if (op === 'transition' && p.action === 'done' && Object.hasOwn(p, 'closePi')) allowed = [...allowed, 'closePi'];
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   // An older Electron sends the last two. Agents save no follow-up tasks by themselves now.
-  if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'accepts', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
   if (op === 'judge_try' && Object.hasOwn(p, 'tasks')) allowed = [...allowed, 'tasks'];
-  if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review', 'early'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
@@ -133,13 +127,13 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges' || key === 'links' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'length') { if (v !== 'short' && v !== 'medium') invalid(); }
     else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
-    else if (key === 'assign' || key === 'ticked' || key === 'link' || key === 'handoff' || key === 'checked' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
+    else if (key === 'ticked' || key === 'link' || key === 'handoff' || key === 'checked' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && op !== 'template_uses' && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
     else if (key === 'fields') { if (!isObject(v) || Object.keys(v).length > 64 || !Object.values(v).every(value => value === null || wellFormed(value) || Array.isArray(value) && value.length <= 256 && value.every(wellFormed))) invalid(); }
@@ -147,18 +141,15 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (Object.hasOwn(p, 'revision') && (!p.revision || Array.from(p.revision).length > 128 || /[\p{C}\p{Zl}\p{Zp}]|[^\S\x20]/u.test(p.revision) || /[\p{Zs}]/u.test(p.revision.replaceAll(' ', '')))) invalid();
   if (op === 'snapshot' && !['active', 'archive', 'scheduled'].includes(p.view)) invalid();
-  if (op === 'manager' && !['status', 'start', 'stop', 'focus'].includes(p.action)) invalid();
   if (op === 'alert_session' && !(p.action === 'start' || p.action === 'focus' && safe_id(p.pid))) invalid();
   if (op === 'transition' && (!Object.hasOwn(sources, p.action) || !sources[p.action].includes(p.state))) invalid();
   // Domain validation is also read-only: malformed input must not initialize
   // logging, the display lock, or SQLite, even on a fresh profile.
   if (op === 'add' || op === 'edit') validate_text(p.text);
-  if ((op === 'agent_action' || op === 'request_changes') && Object.hasOwn(p, 'message')) validate_text(p.message);
+  if (op === 'request_changes') validate_text(p.message);
   if (op === 'image_add') imageInfo(decodeImage(p.data));
   if (op === 'image' && !validImageHash(p.hash)) invalid();
   if (Object.hasOwn(p, 'tag')) validate_tag(p.tag);
-  // The queue manager would hand out every linked task at once.
-  if (op === 'add' && p.link && p.assign) throw new BridgeError('invalid', 'Linked tasks cannot be assigned as they are added.');
   if (op === 'add' && p.tags && (!p.tags.length || p.tags.some((tag: string) => validate_tag(tag) === null))) invalid();
   if (op === 'agent') validateAgentPatch(...agentPatch(p.fields));
   if (['create_tag', 'rename_tag', 'tag_usage', 'delete_tag', 'tag_folder'].includes(op)) {
@@ -196,7 +187,6 @@ const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, str
 function actionNote(store: Store, p: Record<string, any>): Note {
   const [note, folder] = store.get_with_folder(BigInt(p.id));
   if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
-  if (p.handoff && !p.resume && note.agent_status !== null) throw new NoteError('Unassign this task before handing it off.');
   // Changing a tag's folder doesn't bump the task revision. Compare the saved path, not its
   // availability: the main process may have settled a native pick while the path was offline.
   if (Object.hasOwn(p, 'tag') && (note.tag !== p.tag || folder !== p.folder)) conflict();
@@ -274,59 +264,6 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   }
 }
 
-// Reserve under the same display lock as Stop and CLI dispatch. A toolbar
-// label describes resumable work, not whether the user stopped the manager.
-type ManagerLaunch = ReturnType<LocalStore['startManager']> & { reconnect: boolean };
-function reserveManager(store: Store, local: LocalStore, automatic: boolean): ManagerLaunch | undefined {
-  const { reconnect } = local.managerState();
-  if (automatic && !reconnect) return;
-  const { state, session } = local.managerStatus(store.connection);
-  if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-  return { ...local.startManager(session), reconnect };
-}
-
-async function launchManager(paths: Paths, launch: ManagerLaunch) {
-  try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
-  catch (error) {
-    if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
-    const local = LocalStore.open(paths.database);
-    try { local?.cancelManager(launch.token, launch.reconnect); } finally { local?.close(); }
-    throw error;
-  }
-}
-
-async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Paths) {
-  const create = action === 'start';
-  if (!create) {
-    try { statSync(paths.database); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      if (action === 'focus') throw new NoteError('The queue manager is not running.');
-      return { state: 'stopped', occupied: 0, max_parallel: 3, waiting: 0 };
-    }
-  }
-  const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
-  let local: LocalStore | undefined;
-  try {
-    local = LocalStore.open(paths.database, create);
-    local?.reap('');
-    const counts = store.managerCounts();
-    if (action === 'start') {
-      if (!local) throw new Error('Missing local database after creation.');
-      const launch = await withDisplayLock(paths, false, () => reserveManager(store, local!, false));
-      await launchManager(paths, launch!);
-    } else if (action === 'stop' || action === 'focus') {
-      const token = local?.managerState().token;
-      if (action === 'focus') {
-        if (!token) throw new NoteError('The queue manager is not running.');
-        await focus_manager_in_kitty(token);
-      } else if (token) local!.stopManager(token);
-    }
-    const state = local?.managerStatus(store.connection).state ?? 'stopped';
-    return { state, ...counts };
-  } finally { local?.close(); store.close(); }
-}
-
 /** Writes how a judgement goes to stderr, only for a caller that reads it. Never through log(): it holds what the model thinks about a conversation. */
 function judgeProgress(): ((part: JudgeProgress) => void) | undefined {
   const wanted = process.env.PINOTE_PROGRESS === '1';
@@ -336,18 +273,13 @@ function judgeProgress(): ((part: JudgeProgress) => void) | undefined {
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
   checkCancelled();
   if (op === 'handshake') return { version: VERSION, protocol: PROTOCOL, database: resolvePath(paths.database) };
-  // Stop and the CLI's lease check + Kitty dispatch must serialize. Once
-  // Stop succeeds, only already launched workers may still attach.
-  if (op === 'manager') return p.action === 'stop'
-    ? withDisplayLock(paths, false, () => manager('stop', paths))
-    : manager(p.action, paths);
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps } = await model.snapshot(p.view);
+    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, followUps, accepted } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, followUps, accepted, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
@@ -418,46 +350,18 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   }
   // As in the window, nothing is written while the configuration does not load.
   if (op === 'phone_transfer') GuiConfig.load();
-  let wake: ManagerLaunch | undefined;
-  const result = await withDisplayLock(paths, false, async () => {
-    // A queued watcher or chain request must still belong to this exact profile.
-    const fenced = op === 'pr_review' || op === 'chain_start';
-    if (fenced && p.database !== resolvePath(paths.database)) conflict();
-    const store = new Store(fenced ? p.database : paths.database, { timeout: 0.1 });
+  return withDisplayLock(paths, false, async () => {
+    // A queued chain request must still belong to this exact profile.
+    if (op === 'chain_start' && p.database !== resolvePath(paths.database)) conflict();
+    const store = new Store(op === 'chain_start' ? p.database : paths.database, { timeout: 0.1 });
     try {
       const id = Object.hasOwn(p, 'id') ? BigInt(p.id) : undefined;
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
-      if (op === 'pr_review') {
-        const launch = store.get(id!).worker_launch_id;
-        const local = launch ? LocalStore.open(p.database) : undefined;
-        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined,
-          { merged: p.merged, launchId: launch, inbox: local });
-        try {
-          const note = local && launch ? local.publishReview(launch, publish) : publish();
-          if (!note) throw new BridgeError('busy', 'The worker is still active.');
-          return { changed: true, ...target, revision: note.updated_at };
-        } finally { local?.close(); }
-      }
-      if (op === 'add' || op === 'agent_action') {
-        let saved;
-        if (op === 'add') {
-          const ids = store.addEach(p.text, p.tags ?? [p.tag], { assign: p.assign, link: p.link });
-          saved = { changed: true, id: ids[0], ...(p.tags && { ids }) };
-          if (!p.assign) return saved;
-        } else {
-          const note = closingPi(p, paths.database, () => store.agentAction(id!, p.action, p.revision, p.message, { desktop: true }));
-          saved = { changed: true, ...target, revision: note.updated_at };
-          if (note.agent_status !== 'assigned') return saved;
-        }
-        let local: LocalStore | undefined;
-        try {
-          local = LocalStore.open(paths.database);
-          if (local) wake = reserveManager(store, local, true);
-          return saved;
-        } catch { return { ...saved, managerWake: 'failed' }; }
-        finally { local?.close(); }
+      if (op === 'add') {
+        const ids = store.addEach(p.text, p.tags ?? [p.tag], { link: p.link });
+        return { changed: true, id: ids[0], ...(p.tags && { ids }) };
       }
       if (op === 'save_chain') return { changed: true, chain: store.save_chain(p.steps.map((step: number[]) => step.map(BigInt)), p.chain === undefined ? undefined : BigInt(p.chain), p.expected) };
       if (op === 'remove_chain') return { changed: store.remove_chain(BigInt(p.chain), p.expected) };
@@ -497,23 +401,12 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
         const note = actionNote(store, p);
-        // A managed task stays with its worker: only its own session can restore it. Pi never selects one
-        // from a resume, so a draft for that session is safe to hand over.
-        await launchTask(note, validate_directory(p.directory), p, p.handoff && !(p.resume && !p.prompt && note.agent_status !== null));
+        await launchTask(note, validate_directory(p.directory), p, p.handoff);
         changed = true;
       } else return invalid();
       return { changed, ...target };
     } finally { store.close(); }
   });
-  // Don't hold the task lock across Kitty, or report a committed assignment
-  // as failed if its independent manager launch fails.
-  if (!wake) return result;
-  try {
-    await launchManager(paths, wake);
-    return { ...result, managerWake: 'started' };
-  } catch (error) {
-    return { ...result, managerWake: error instanceof BridgeError && error.code === 'unknown' ? 'uncertain' : 'failed' };
-  }
 }
 function failure(error: any): any {
   let code = 'internal', message = 'Backend operation failed.', reason: string | undefined;
@@ -538,12 +431,12 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
   let response: any;
   try {
     checkCancelled();
-    const request = decode(input!); const [op, params] = validate(request); const paths = discoverPaths();
-    const reportOnly = op === 'stats' || op === 'manager' && params.action === 'status';
+    const request = decode(input!); const [op] = validate(request); const paths = discoverPaths();
+    const reportOnly = op === 'stats';
     if (op !== 'handshake') {
       checkProfileIdentity(paths);
       if (op === 'snapshot' || op === 'kitty' || op === 'chain_start') guiConfigPath();
-      if (op === 'kitty' || op === 'alert_session' || op === 'chain_start' || op === 'manager' && ['start', 'focus'].includes(params.action)) { checkedEnv('PATH'); kittyAddressEnv(); }
+      if (op === 'kitty' || op === 'alert_session' || op === 'chain_start') { checkedEnv('PATH'); kittyAddressEnv(); }
       if (!reportOnly) configureLogging(paths, { stderr: true });
     }
     response = await respond(request, paths);

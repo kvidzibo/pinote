@@ -78,9 +78,8 @@ export async function summarize(database: string, id: number, model: string, thi
     let input: string, replaced: string | null;
     try {
       const note = read.get(BigInt(id));
-      if (note.agent_status) return false;
       replaced = note.agent_report;
-      if (replaced !== null && !reports.includes(replaced)) { LocalStore.summarized(database, id, finished, replaced); return false; } // A worker's report stays.
+      if (replaced !== null && !reports.includes(replaced)) { LocalStore.summarized(database, id, finished, replaced); return false; } // A report of the agent itself stays.
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;

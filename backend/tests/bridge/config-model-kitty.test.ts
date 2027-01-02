@@ -13,7 +13,7 @@ import { ReminderModel } from '../../src/model.ts';
 import { Store, type Note } from '../../src/store.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, type Paths } from '../../src/runtime.ts';
-import { start_in_kitty, custom_command, address, remote } from '../../src/kitty.ts';
+import { start_in_kitty, custom_command, remote } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
 let root: string, paths: Paths, model: ReminderModel, env: NodeJS.ProcessEnv;
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -23,7 +23,7 @@ beforeEach(() => {
   env = { ...process.env }; root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-model-')));
   process.env.HOME = join(root, 'home'); process.env.XDG_DATA_HOME = join(root, 'data'); process.env.XDG_STATE_HOME = join(root, 'state'); process.env.XDG_CONFIG_HOME = join(root, 'config');
   delete process.env.DISPLAY; delete process.env.KITTY_LISTEN_ON;
-  delete process.env.PINOTE_MANAGER_LEASE; delete process.env.PI_SESSION_ID;
+  delete process.env.PI_SESSION_ID;
   paths = discoverPaths(); model = new ReminderModel(paths);
 });
 afterEach(() => { Object.defineProperty(process, 'platform', platform); restoreEnv(env); rmSync(root, { force: true, recursive: true }); });
@@ -37,9 +37,8 @@ test('config defaults, ignored relative XDG and precise integer/boolean types', 
   for (const limit of [1, 3, 25]) { writeFileSync(file, `[gui]\nmax_visible_notes=${limit}\nmarkdown_preview=false\n`); const config = GuiConfig.load(); assert.equal(config.max_visible_notes, BigInt(limit)); assert.equal(config.markdown_preview, false); }
   for (const value of ['0', '-1', 'true', '1.0', '1.5', '"3"', '[]', '{}']) { writeFileSync(file, `[gui]\nmax_visible_notes=${value}`); assert.throws(() => GuiConfig.load(), /max_visible_notes must be a positive integer/); }
   for (const contents of ['[gui', 'gui=3', 'gui=[]', '[gui]\nmarkdown_preview=1']) { writeFileSync(file, contents); assert.throws(() => GuiConfig.load(), ConfigError); }
-  for (const value of ['false', '""', '"   "', '"Default"', '"name\\nother"']) {
-    writeFileSync(file, `[gui]\nmanager_preset=${value}`); assert.throws(() => GuiConfig.load(), /manager_preset/);
-  }
+  // A setting of the former queue manager.
+  for (const value of ['"Manager"', 'false']) { writeFileSync(file, `[gui]\nmanager_preset=${value}`); assert.deepEqual(GuiConfig.load(), new GuiConfig()); }
   writeFileSync(file, Buffer.from([255])); assert.throws(() => GuiConfig.load(), ConfigError);
   rmSync(file); mkdirSync(file); assert.throws(() => GuiConfig.load(), ConfigError);
   process.env.XDG_CONFIG_HOME = 'relative'; const fallback = join(process.env.HOME!, '.config/pinote'); mkdirSync(fallback, { recursive: true }); writeFileSync(join(fallback, 'config.toml'), '[gui]\nmax_visible_notes=2'); assert.equal(GuiConfig.load().max_visible_notes, 2n);
@@ -106,7 +105,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
     assert.equal(receipt.outcome, status === 0 ? 'launched' : status === 3 ? 'uncertain' : 'failed');
     return receipt;
   };
-  for (const args of [[], ['0'], ['9007199254740992'], ['1', '--dispatch'], ['1', '--folder', root]])
+  for (const args of [[], ['0'], ['9007199254740992'], ['1', '--folder', root]])
     assert.equal(cli('kitty', ...args).status, 2);
   assert.match(launch(1).error, /No note/);
   const task = store(s => s.add_note('# Review this'));
@@ -120,7 +119,6 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.match(launch(1).error, /existing directory/);
   mkdirSync(project);
   assert.match(launch(1, '--expected-updated-at', task.updated_at).error, /changed/);
-  assert.match(launch(1, '--dispatch', '--expected-updated-at', tagged.updated_at).error, /assigned/);
   assert.ok(!existsSync(tools.log));
 
   const receipt = launch(0, '--json');
@@ -137,60 +135,13 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.equal(store(s => s.get(task.id)).state, 'active', 'Kitty alone is not a task start');
   assert.equal(cli('--no-notify', 'start', '1').status, 0);
   assert.equal(tools.calls().length, 3, 'start never launches Kitty');
-  const assigned = store(s => s.agentAction(task.id, 'assign', s.get(task.id).updated_at));
-  assert.match(launch(1).error, /dispatch/);
-  process.env.PI_SESSION_ID = 'manager';
-  const dispatch = ['--dispatch', '--expected-updated-at', assigned.updated_at];
-  process.env.TEST_KITTY_FAIL = 'ls';
-  assert.match(launch(1, ...dispatch).error, /remote control failed/);
-  const read = () => cli('response', '1', '--json');
-  assert.match(JSON.parse(read().stdout).error, /No execution/, 'definite failure cancels the reservation');
-  process.env.TEST_KITTY_FAIL = 'kitten';
-  const lost = launch(3, ...dispatch);
-  assert.match(lost.error, /Check Kitty/);
-  const reservation = JSON.parse(read().stdout);
-  assert.equal(reservation.status, 'starting');
-  assert.equal(reservation.launch_id, lost.launch_id);
-  assert.match(JSON.parse(cli('message', '1', 'premature').stdout).error, /No current worker/);
-  process.env.PI_SESSION_ID = 'other';
-  assert.match(JSON.parse(read().stdout).error, /No execution/);
-  delete process.env.PI_SESSION_ID;
-  assert.match(JSON.parse(read().stdout).error, /PI_SESSION_ID/);
-  assert.equal(cli('message', '1', '   ').status, 2);
-  assert.notEqual(lost.launch_id, receipt.launch_id);
-  assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'kitten']);
-  assert.ok(tools.calls().at(-1).includes('--tab-title=🤖 [Project] Review this'));
-  assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
-  assert.ok(tools.calls().at(-1).includes(`pinote-worker-${lost.launch_id}`));
-  assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
-  assert.ok(!tools.calls().at(-1).includes('--location=first'), 'an ordinary Pi session is not the queue manager');
-  assert.deepEqual(store(s => s.get(task.id)), assigned);
-  store(s => { s.agentAction(task.id, 'unassign', assigned.updated_at); s.transition(task.id, 'done'); });
+  process.env.TEST_KITTY_FAIL = 'ls'; assert.match(launch(1).error, /remote control failed/);
+  process.env.TEST_KITTY_FAIL = 'launch'; const lost = launch(3);
+  assert.match(lost.error, /Check Kitty/); assert.notEqual(lost.launch_id, receipt.launch_id);
+  assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
+  store(s => s.transition(task.id, 'done'));
   assert.match(launch(1).error, /restore/);
   assert.equal(tools.calls().length, 6);
-});
-
-test('a worker dispatched by the connected queue manager opens in the first Kitty tab', () => {
-  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const task = store(s => {
-    const id = s.add('worker', { assign: true, tag: 'Project' });
-    s.set_tag_folder('Project', root);
-    return s.get(id);
-  });
-  const local = LocalStore.open(paths.database, true)!;
-  try {
-    const { token } = local.startManager();
-    assert.ok(local.connectManager(token, 'manager'));
-    const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'),
-      'kitty', String(task.id), '--dispatch', '--expected-updated-at', task.updated_at],
-      { encoding: 'utf8', env: { ...process.env, PI_SESSION_ID: 'manager', PINOTE_MANAGER_LEASE: token } });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const calls = tools.calls();
-    assert.deepEqual(calls.map(args => args[3]), ['ls', 'kitten']);
-    assert.deepEqual(calls[1].slice(4, 7), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab', '--location=first']);
-    assert.ok(calls[1].includes('--tab-title=🤖 [Project] worker'));
-    assert.equal(calls[1][calls[1].indexOf('/bin/sh') + 3], `pinote-worker-${JSON.parse(result.stdout).launch_id}`);
-  } finally { local.close(); }
 });
 
 test('Kitty existing address, exact launch envelope and literal argv, no shell', async () => {
@@ -205,7 +156,7 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   const launch = JSON.parse(calls[1].find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(launch, { task_id: Number(id), updated_at: note.updated_at, prompt });
   assert.ok(calls[1].includes(`--tab-title=${title}`)); assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
-  process.env.TEST_KITTY_FAIL = 'yes'; await assert.rejects(() => address(join(tools.bin, 'kitty')), /remote control failed/);
+  process.env.TEST_KITTY_FAIL = 'yes'; await assert.rejects(() => start_in_kitty(root, note, title, prompt, ['pi'], true), /remote control failed/);
   assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
@@ -232,7 +183,7 @@ test('changes to a task the judge completed resume its closed session, or start 
   assert.deepEqual({ ...fresh.launch, startCommand: undefined }, { ...target(), startCommand: undefined, ownStartCommand: true }); assert.match(fresh.launch.startCommand.prompt, /needs changes.*\n\nFix it$/s);
   assert.ok(fresh.command.includes(':x/large'), fresh.command.join(' '));
 });
-test('Resume hands the task to its session, except for an agent task', async () => {
+test('Resume hands the task to its session', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   const id = add('Resume me'), resume = 'a1234567-89ab-4cde-8fab-0123456789ab';
   const run = (extra = {}) => respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: store(s => s.get(id)).updated_at,
@@ -241,11 +192,6 @@ test('Resume hands the task to its session, except for an agent task', async () 
   assert.equal((await run()).ok, true);
   assert.deepEqual(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)), { task_id: Number(id), updated_at: store(s => s.get(id)).updated_at, resume });
   for (const bad of [{ resume: '' }, { handoff: false }, { startCommand: 'go' }]) assert.equal((await run(bad)).ok, false);
-  assert.equal((await run({ prompt: 'continue' })).ok, true);
-  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).draft, 'continue');
-  store(s => s.agentAction(id, 'assign', s.get(id).updated_at));
-  assert.equal((await run()).ok, true);
-  assert.equal(handoff(), undefined);
   assert.equal((await run({ prompt: 'continue' })).ok, true);
   assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).draft, 'continue');
 });
@@ -265,7 +211,6 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
   const replaced = [inPane('window'), ['send-text', '--match=id:7', '\\x04'], focus], fresh = [['launch', '--type=tab', `--tab-title=${title}`], focus];
   try {
     assert.deepEqual(await run(shell()), replaced);
-    assert.deepEqual(await run(shell(), { title: `🤖 ${title}` }), replaced);
     process.env.TEST_KITTY_LS_AFTER = JSON.stringify([{ tabs: [{ title, windows: [shell({ last_reported_cmdline: 'vim' })] }] }]);
     assert.deepEqual(await run(shell()), [inPane('window'), focus], 'A shell used meanwhile stays open'); delete process.env.TEST_KITTY_LS_AFTER;
     assert.deepEqual(await run(shell({ at_prompt: false, cmdline: custom_command(['pi'], true) })), replaced, 'A failed Pi waiting for Enter');
@@ -412,38 +357,17 @@ test('a field named with a | is still read, and values brought into the prompt k
   assert.deepEqual(result.command, ['run', 'me', 'nobody']);
   assert.equal(JSON.parse(result.launch).prompt, ('ab' + 'x'.repeat(3000)).repeat(2).slice(0, 4000));
 });
-function dispatchStandaloneAndManaged() {
-  for (const manager of [false, true]) {
-    if (manager) process.env.PI_SESSION_ID = 'manager';
-    else delete process.env.PI_SESSION_ID;
-    const task = store(s => s.add_note('# Review this task with a very long title', { tag: 'Project' }));
-    store(s => s.set_tag_folder('Project', root));
-    const assigned = store(s => s.agentAction(task.id, 'assign', task.updated_at));
-    const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'),
-      'kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-  }
-}
-test('only manager dispatches and background launches keep the active Kitty tab and pane focused', async () => {
-  const tools = fakeTools();
-  process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  dispatchStandaloneAndManaged();
-  const calls = tools.calls();
-  assert.deepEqual(calls.map(args => args[3]), ['ls', 'launch', 'focus-window', 'ls', 'kitten']);
-  assert.ok(!calls[1].includes('--keep-focus'));
-  for (const args of [calls[1], calls[4]]) {
-    const handoff = args.find((arg: string) => arg.startsWith('--env=PINOTE_LAUNCH_TASK='));
-    const { launch_id } = JSON.parse(handoff.slice('--env=PINOTE_LAUNCH_TASK='.length));
-    assert.equal(args[args.indexOf('/bin/sh') + 3], `pinote-worker-${launch_id}`);
-  }
-  assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
-  assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
-  assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
+const inBackground = async () => {
   const task = store(s => s.add_note('# Next step', { tag: 'Project' }));
   assert.ok((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(task.id), revision: task.updated_at, directory: root, command: ['pi'], handoff: true, background: true } }, paths)).ok);
-  assert.deepEqual(tools.calls().slice(5).map(args => args[3]), ['ls', 'kitten']); assert.ok(tools.calls()[6].includes('--tab-title=[Project] Next step'));
+};
+test('a background launch keeps the active Kitty tab and pane focused', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  await inBackground();
+  const calls = tools.calls(); assert.deepEqual(calls.map(args => args[3]), ['ls', 'kitten']);
+  assert.deepEqual(calls[1].slice(4, 7), [resolve(import.meta.dirname, '../../src/background_tab.py'), '--type=tab', '--tab-title=[Project] Next step']);
 });
-test('the worker kitten uses --keep-focus only when Kitty already has OS focus', t => {
+test('the background kitten uses --keep-focus only when Kitty already has OS focus', t => {
   // Run the bundled handler's two paths without a display or a live Kitty.
   const result = spawnSync('python3', ['-I', '-c', `
 import runpy, sys
@@ -453,7 +377,7 @@ from unittest.mock import Mock, call
 sys.modules['kittens.tui.handler'] = SimpleNamespace(result_handler=lambda *, no_ui: lambda f: f)
 sys.modules['kitty.fast_data_types'] = SimpleNamespace(current_focused_os_window_id=lambda: focused)
 launch = runpy.run_path(sys.argv[1])['handle_result']
-args = ['worker_tab.py', '--type=tab', '--location=first', '--tab-title=🤖 [Project] worker']
+args = ['background_tab.py', '--type=tab', '--tab-title=[Project] task']
 tab = SimpleNamespace(os_window_id=7)
 boss = Mock(active_tab=tab)
 boss.call_remote_control.return_value = '42'
@@ -464,23 +388,19 @@ boss.reset_mock()
 focused = 0
 assert launch(args, None, 1, boss) == '42'
 assert boss.mock_calls == [call.call_remote_control(None, ('launch', *args[1:])), call.set_active_tab(tab)]
-`, resolve(import.meta.dirname, '../../src/worker_tab.py')], { encoding: 'utf8' });
+`, resolve(import.meta.dirname, '../../src/background_tab.py')], { encoding: 'utf8' });
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT') return t.skip('No standalone Python for the Kitty stub');
   assert.equal(result.status, 0, result.stderr);
 });
-test('new Kitty windows start minimized and marked only for manager dispatches', async () => {
+test('a new Kitty window of a background launch starts minimized', async () => {
   const tools = fakeTools();
-  dispatchStandaloneAndManaged();
+  await inBackground();
   await sleep(300); // The fake Kitty window and remote control log independently.
-  const calls = tools.calls(), windows = calls.filter(args => args[0] === '--session=none');
-  const titles = ['[Project] Review this task with a very l', '🤖 [Project] Review this task with a very l'];
-  assert.deepEqual(windows.map(args => args.includes('--start-as=minimized')), [false, true]);
-  assert.deepEqual(windows.map(args => args.find((arg: string) => arg.startsWith('--title='))), titles.map(title => '--title=' + title));
-  assert.deepEqual(calls.filter(args => args[3] === 'set-tab-title').map(args => args.at(-1)), titles);
+  const window = tools.calls().find(args => args[0] === '--session=none')!;
+  assert.ok(window.includes('--start-as=minimized')); assert.ok(window.includes('--title=[Project] Next step'));
 });
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {
   const tools = fakeTools(), id = add('task'), note = store(s => s.get(id));
-  assert.equal(await address(join(tools.bin, 'kitty')), null);
   await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true); await sleep(300);
   const calls = tools.calls(), launch = calls.find((a: string[]) => a[0] === '--session=none');
   assert.ok(launch.includes('--listen-on=unix:@mykitty-{kitty_pid}')); assert.ok(launch.includes('--override=allow_remote_control=socket-only')); assert.ok(launch.includes('/usr/bin/env')); assert.equal(launch.at(-1), `:${join(tools.bin, 'pi')}`);
