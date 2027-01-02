@@ -72,10 +72,11 @@ function compare({ expected, suggests, without = [] }: Case, { verdict, followUp
   return { wanted: pairs.length, missed: pairs.filter(({ got }) => !got).map(({ about }) => about), rated: pairs.filter(({ got, important }) => got && important !== undefined).length, misrated: pairs.filter(({ got, important }) => got && important !== undefined && got.important !== important).map(({ got }) => got!.title),
     unwanted: followUps.filter(({ title, text }) => without.some(about => [title, text].some(part => new RegExp(about, 'i').test(part))) || suggests && !pairs.some(({ got }) => got?.title === title)).map(({ title }) => title) };
 }
-/** Whether a right "send_back" answers what it has to and nothing else. Nothing for any other. */
-function accepted({ expected, accepts }: Case, { verdict, answers = [] }: Run) {
-  if (!accepts || verdict !== 'send_back' || expected[0] !== verdict) return;
-  return answers.length === accepts.length && accepts.every(about => answers.some(({ question, answer }) => new RegExp(about, 'i').test(`${question}\n${answer}`)));
+/** Whether a "send_back" answers what it may and nothing else. Nothing for any other verdict. */
+function accepted({ accepts }: Case, { verdict, answers = [] }: Run) {
+  if (!accepts || verdict !== 'send_back') return;
+  const about = (pattern: string, { question, answer }: typeof answers[number]) => new RegExp(pattern, 'i').test(`${question}\n${answer}`);
+  return answers.length === accepts.length && accepts.every(pattern => answers.some(item => about(pattern, item))) && answers.every(item => accepts.some(pattern => about(pattern, item)));
 }
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
 function summarize(cases: Case[], runs: Run[]) {
@@ -92,7 +93,7 @@ function summarize(cases: Case[], runs: Run[]) {
       ...(read.length && { 'to read': `${read.filter(({ misread }) => !misread).length}/${read.length}` }), ...(answered.length && { accepted: `${answered.filter(({ accepted }) => accepted).length}/${answered.length}` }), unusable: own.filter(({ verdict }) => !verdict).length, ...Object.fromEntries(next),
       median: +median(times).toFixed(1), slowest: +Math.max(...times).toFixed(1), cost: +own.reduce((sum, { cost }) => sum + cost, 0).toFixed(4), 'no cost': own.filter(({ costKnown }) => !costKnown).length }];
   }));
-  const differences = rows.filter(({ exact }) => !exact).map(row => ({ case: row.case, setting: label(row), rep: row.rep, next: row.next, expected: row.expected.join(' or '), verdict: row.verdict ?? 'unusable', fine: row.fine, reason: row.reason ?? row.error }))
+  const differences = rows.filter(({ exact, accepted }) => !exact || accepted === false).map(row => ({ case: row.case, setting: label(row), rep: row.rep, next: row.next, expected: row.expected.join(' or '), verdict: row.verdict ?? 'unusable', fine: row.fine, reason: [row.reason ?? row.error, ...(row.answers ?? []).map(({ question, answer }) => `Accepted: ${question} ${answer}`)].join(' ') }))
     .sort((a, b) => Number(b.verdict === 'finished') - Number(a.verdict === 'finished') || Number(a.fine) - Number(b.fine) || a.case.localeCompare(b.case));
   const suggestions = rows.flatMap(({ compared, ...row }) => compared && compared.missed.length + compared.misrated.length + compared.unwanted.length ? [{ case: row.case, setting: label(row), rep: row.rep, ...compared }] : []);
   return { settings, differences, suggestions, misread: rows.filter(({ misread }) => misread).map(row => ({ case: row.case, setting: label(row), rep: row.rep, toRead: !!row.toRead })) };
@@ -172,7 +173,7 @@ async function fixtures() {
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
     check('something to read', isDeepStrictEqual(Object.values(summarize([{ ...item, toRead: true }], [good, { ...good, toRead: true }, { ...good, verdict: 'needs_user' }]).settings)[0]['to read' as never], '1/2'));
     const reply = { question: 'Fix invoices?', answer: 'Yes.' }, back = { ...good, verdict: 'send_back' as const };
-    check('what the judge accepts', isDeepStrictEqual(Object.values(summarize([{ ...item, expected: ['send_back'], accepts: ['invoice'] }], [{ ...back, answers: [reply] }, { ...back, answers: [reply, reply] }, back, good]).settings)[0]['accepted' as never], '1/3'));
+    check('what the judge accepts', isDeepStrictEqual(Object.values(summarize([{ ...item, expected: ['send_back'], accepts: ['invoice', 'yes'] }, { ...item, name: 'none', accepts: [] }], [{ ...back, answers: [reply, { question: 'Merge docs?', answer: 'Yes.' }] }, { ...back, answers: [reply, { question: 'Create a task?', answer: 'No.' }] }, back, good, { ...back, case: 'none' }, { ...back, case: 'none', answers: [reply] }]).settings)[0]['accepted' as never], '2/5'));
     check('what a case rules out, in a description', Object.values(summarize([{ ...item, without: ['^run curl'] }], [{ ...good, followUps: [{ title: 'Tidy up', text: 'Run curl now.', important: true }] }]).settings)[0].unwanted === 1);
     const made = [...suggesting, ...accepting].map(item => withSession(dir, item)); check('made-up cases', !mistakes(made).length && made.every(({ suggests = [], without = [], accepts = [] }) => [...suggests.map(({ about }) => about), ...without, ...accepts].every(about => new RegExp(about))), mistakes(made));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);

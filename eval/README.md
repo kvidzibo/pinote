@@ -267,5 +267,5 @@ see any answer.
 | `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
 | `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
-| `accepted` | With `--accepts`, of the right `send_back` verdicts: those that answer exactly the questions in `accepts` |
+| `accepted` | With `--accepts`, of all `send_back` verdicts: those that answer exactly the questions in `accepts`, which is none for questions left to the person |
 | `unusable` | No answer within 90 seconds, or not the JSON the prompt asks for |

@@ -319,6 +319,14 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, length: 'short', followUps: true, acceptsTasks: true })).changed); assert.match(readFileSync(asked, 'utf8'), /"reason": "at most 15 words, /, 'Also for an Electron that still sends the other two'); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
+  // What the agent recommends is accepted if the user allows it and the judge read its whole reply.
+  const reply = (text: string, at: number) => appendFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: text } }) + '\n'), accepted = { question: 'Update the docs?', answer: 'Yes.' };
+  answer(piSays(JSON.stringify({ reason: 'It asks.', verdict: 'send_back', to_read: false, follow_ups: [], answers: [accepted] })));
+  for (const [name, at, text, expected] of [['asks', 2100, 'Update the docs? Suggested: yes.', [accepted]], ['long', 2300, 'Update the docs? Suggested: yes.' + ' x'.repeat(13_000) + ' But that is dangerous.', undefined]] as const) {
+    reply(text, at + 50); run(name, at, at + 100); LocalStore.recordStop(paths.database, id, name); assert.equal((await judge(name, [], { accepts: true })).verdict, 'send_back');
+    assert.deepEqual(LocalStore.openVerdicts(paths.database, [id])[0].answers, expected, name); assert.equal(readFileSync(asked, 'utf8').includes('lets the app accept'), !!expected);
+  }
+
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
   { const { reason, ...rest } = await judge('two', [open]); assert.deepEqual(rest, { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null }); assert.match(reason, /characters/); }

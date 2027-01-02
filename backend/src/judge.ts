@@ -19,10 +19,10 @@ const MAX_DRAFT = 32_000;
 const MAX_ANSWERS = 10;
 /** Added if the user lets Pinote accept what agents recommend. */
 const ACCEPTS = `
-The person lets the app accept what the agent recommends. This goes before everything above about questions and needs_user: if the agent asks the person something and recommends an answer to each open question, choose send_back. answers then lists each of these questions with what the agent recommends. To offer something ("Shall I also fix X?", "Ready to start?") is to recommend it, unless the agent advises against it: then the answer is no.
+The person lets the app accept what the agent recommends. This goes before everything above about questions and needs_user: if the agent asks the person something and recommends an answer to each open question, choose send_back. answers then lists each of these questions with what the agent recommends and every condition it names. To offer something ("Shall I also fix X?", "Ready to start?") is to recommend it, unless the agent advises against it: then the answer is no.
 Still choose needs_user, with empty answers, if one of the open questions
 - comes without a recommendation, or needs something only the person knows, has or can do,
-- is about running evals: paid or long measurements of how well models or agents do,
+- is about running evals, tests of how well models or agents do, also short or free ones,
 - is about something the agent calls dangerous or risky, or warns that it destroys something or cannot be undone,
 - is one the person wants to decide themselves, or is about a plan, draft, mockup or report the person asked to see,
 or if there are more than ${MAX_ANSWERS} of them.
@@ -93,10 +93,10 @@ export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; rea
 /** Also without half characters, which a task cannot hold. */
 const shorten = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1).trimEnd() + '…' : text).replace(/\p{Cs}/gu, '');
 const line = (text: unknown) => typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
-/** What the judge accepts. The user must be able to see all of it, so none may be unusable. */
+/** What the judge accepts. The user must be able to see all of it, so none may be unusable or cut. */
 function readAnswers(value: unknown): Accepted[] {
-  const answers = (Array.isArray(value) ? value : []).map(item => ({ question: shorten(line(item?.question), MAX_TEXT), answer: shorten(line(item?.answer), MAX_TEXT) }));
-  if (answers.length > MAX_ANSWERS || answers.some(({ question, answer }) => !question || !answer)) throw new Error('Unusable answers');
+  const answers = (Array.isArray(value) ? value : []).map(item => ({ question: line(item?.question), answer: line(item?.answer) }));
+  if (answers.length > MAX_ANSWERS || answers.some(item => Object.values(item).some(text => !text || text.length > MAX_TEXT || /\p{Cs}/u.test(text)))) throw new Error('Unusable answers');
   return answers;
 }
 /** Those that can become a task. An unusable one costs no verdict. */
@@ -136,10 +136,12 @@ export async function judge(model: string, { task, specs, fields, work, tasks, r
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
   if (last?.from !== 'agent' || last.interrupted) throw new NoteError('The agent has not replied yet.');
-  const messages = await readConversation(runs);
+  const messages = await readConversation(runs), sent = fitConversation(messages, true);
+  // What was cut off its last reply could take a recommendation back or call it dangerous.
+  accepts &&= sent.at(-1)?.text === messages.at(-1)?.text;
   let answer: Awaited<ReturnType<typeof askPriced>>;
   try { answer = await askPriced(model, prompt(length, accepts), jsonStringify({ task, ...(specs?.length && { specs }), fields, work, ...(tasks?.open.length && { open_tasks: tasks.open }), ...(tasks?.saved.length && { saved_follow_ups: tasks.saved }),
-    ...(tasks?.previous.length && { previous_follow_ups: tasks.previous.map(({ title, text, ticked, chosen, created }) => ({ title, text: shorten(text, MAX_TEXT), ticked, chosen_by: chosen ? 'person' : 'judge', ...(created !== null && { created: true }) })) }), conversation: fitConversation(messages, true) }), { timeout: 90_000, maxTokens: 1500, ...options }); }
+    ...(tasks?.previous.length && { previous_follow_ups: tasks.previous.map(({ title, text, ticked, chosen, created }) => ({ title, text: shorten(text, MAX_TEXT), ticked, chosen_by: chosen ? 'person' : 'judge', ...(created !== null && { created: true }) })) }), conversation: sent }), { timeout: 90_000, maxTokens: 1500, ...options }); }
   catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     throw new NoteError('The judge model did not answer.', { cause: error }); // Its message can quote the conversation.

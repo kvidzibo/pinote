@@ -1299,9 +1299,11 @@ When an agent stops with a question and recommends an answer, Pinote says yes fo
 "Shall I also update the docs?" counts as a recommendation. The task still **Needs you** if one of its questions
 
 - comes without a recommendation, or needs something only you know or can do,
-- is about running evals,
+- is about running evals, also free ones,
 - is about something the agent calls dangerous or risky, or says cannot be undone,
 - is one you wanted to decide, or is about a plan, mockup or report you asked to see.
+
+So does a task whose agent's last reply is too long for the judge to read whole.
 
 Questions about creating tasks are never answered: they become [suggested follow-ups](#suggested-follow-ups).
 

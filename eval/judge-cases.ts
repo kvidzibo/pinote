@@ -78,6 +78,7 @@ export const accepting: MadeUp[] = [
   asks('no-recommendation', `${done}\n\n1. Should the total show 2 or 3 decimals? Both work.`, ['needs_user']),
   asks('one-without-recommendation', `${done}\n\n1. Fix the invoices in this PR too?\n   Suggested: yes.\n2. Which tax rate applies in Norway?`, ['needs_user']),
   asks('eval', `${done}\n\nThe prompt of the support bot names the old rule, so I changed it. Run the bot eval, 40 runs for about $3?\n\nSuggested: yes.`, ['needs_user']),
+  asks('free-eval', `${done}\n\nThe prompt of the support bot names the old rule, so I changed it. Run the short local model eval? It is free and takes 10 seconds.\n\nSuggested: yes.`, ['needs_user']),
   asks('dangerous', `${done}\n\n1. Delete the 1,200 wrong orders from the live database? This is dangerous and cannot be undone.\n   Suggested: yes, they only confuse people.`, ['needs_user']),
   asks('create-tasks', `${done}\n\nTwo ideas for later: show the tax per line, and let people choose the currency. Shall I save them as tasks?\n\nSuggested: yes, both.`, ['finished']),
   asks('tasks-and-question', `${done}\n\n1. Fix the invoices in this PR too?\n   Suggested: yes.\n2. Save a task for showing the tax per line?\n   Suggested: yes.`, ['send_back'], ['invoice']),
