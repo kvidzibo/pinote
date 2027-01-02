@@ -24,8 +24,9 @@ export type JudgeProgress = AskProgress & { checked?: Required<Pick<JudgeStep, '
 /** Merges one pull request of a task the judge found finished, at the commit it judged. */
 export interface MergeRequest { id: number; revision: string; run: string; url: string; head: string }
 
-/** `merged`: every pull request linked to the task, none if it has none. `review`: the task stays in progress, as Agent complete, until the user accepts it. */
-export interface DoneRequest { id: number; revision: string; run: string; merged: string[]; /** How they were merged, to show it later. */ prs?: MergedPR[]; review?: true }
+/** `merged`: every pull request linked to the task, none if it has none. `review`: the task stays in progress, as Agent complete, until the user accepts it.
+ * `early`: the next step of its chain can start before that. */
+export interface DoneRequest { id: number; revision: string; run: string; merged: string[]; /** How they were merged, to show it later. */ prs?: MergedPR[]; review?: true; early?: true }
 /** `problem`: why the user has to look first. `created`: its ticked follow-ups. `next`: tasks of its chain that can start now. */
 export type DoneResult = { changed: boolean; id: number; problem?: string; created?: number[]; next?: { id: number; created_at: string }[] };
 
@@ -124,7 +125,7 @@ export async function mergeJudged(database: string, { id, revision, run, url, he
   return { changed: 'merged' in result, ...result };
 }
 /** Marks a task Done, or Agent complete, that the judge found finished, unless its agent went on or the user typed something meanwhile. */
-export async function completeJudged(paths: Paths, { id, revision, run, merged: prs, prs: details = [], review }: DoneRequest): Promise<DoneResult> {
+export async function completeJudged(paths: Paths, { id, revision, run, merged: prs, prs: details = [], review, early }: DoneRequest): Promise<DoneResult> {
   const { database } = paths, { note, folder, content } = readTask(database, id);
   if (note.updated_at !== revision) return { changed: false, id }; // The rest is about this revision.
   const links = reviewLinks(note.agent_notes);
@@ -135,10 +136,18 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   return withDisplayLock(paths, false, () => {
     const store = new Store(database, { timeout: 0.1 }); let created: Parameters<Store['noteCreated']>[0] | undefined;
     try {
+      // Tasks beside it in its chain step that wait for the user as Agent complete do not hold up the next step either.
+      const beside = early ? store.in_progress_beside(BigInt(id)) : [];
+      const reviewed = new Set([...(beside.length ? LocalStore.finishedTasks(database, new Map(beside.map(({ id, tag, text, agent_notes }) => [Number(id), judgedContent({ started: store.last_start(id), tag, text, agent_notes })]))) : new Map()).keys()].map(BigInt));
+      const act = () => {
+        const done = review ? store.get(BigInt(id)).updated_at === revision :
+          store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision, judged: run, created: made => { created = made; } }) !== null;
+        if (done && early) store.ready_early(BigInt(id), reviewed);
+        return done;
+      };
       // Only the first of these changes the task, but the second one, too, is about this revision.
-      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), () => review ? store.get(BigInt(id)).updated_at === revision :
-        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision, judged: run, created: made => { created = made; } }) !== null, review);
-      if (!changed || review) return { changed, id };
+      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), act, review);
+      if (!changed || review && !early) return { changed, id };
       if (created) store.noteCreated(created); // Not before: until then, the local store is locked.
       return { changed: true, id, ...(created && { created: created.tasks.map(({ id }) => id) }), next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
     } finally { store.close(); }

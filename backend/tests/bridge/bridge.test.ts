@@ -389,6 +389,23 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.equal(LocalStore.verdicts(paths.database)[String(id)].outdated, true);
 });
 
+test('the next step of a chain can start before the user accepts the one before, once all of that is done or Agent complete', async t => {
+  const store = new Store(paths.database), file = join(root, 'session.jsonl'); t.after(() => store.close());
+  const [one, two, next, last] = ['One', 'Two', 'Next', 'Last'].map(text => store.add(text)); store.save_chain([[one, two], [next], [last]]);
+  const review = async (id: bigint, options: object) => {
+    const run = 'run' + id, at = Date.now(), { text, tag, agent_notes, updated_at: revision } = store.get(id);
+    LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag, text, agent_notes }));
+    const result = await call('judge_done', { id: Number(id), revision, run, merged: [], ...options }); assert.equal(result.changed, true); return result.next?.map((task: any) => BigInt(task.id));
+  };
+  const statuses = () => store.chain_of(one).steps.map(step => step.map(({ status }) => status)), finished = async () => (await call('snapshot', { view: 'active' })).chainFinished;
+  store.transition(one, 'start'); store.transition(two, 'start');
+  assert.deepEqual(await review(one, { review: true, early: true }), [], 'Another one still works'); assert.deepEqual(statuses(), [['started', 'started'], ['waiting'], ['waiting']]);
+  assert.deepEqual(await review(two, { early: true }), [next]); assert.equal(store.get(one).state, 'in_progress'); assert.deepEqual(statuses()[1], ['ready']); assert.equal(await finished(), undefined, 'The step is not done');
+  store.transition(next, 'start'); store.transition(one, 'done'); assert.deepEqual(statuses(), [['started', 'started'], ['started'], ['waiting']], 'Accepting starts nothing again');
+  assert.equal(await review(next, { review: true }), undefined, 'Only if asked'); assert.deepEqual(statuses()[2], ['waiting']);
+});
+
 test('a task the judge completed waits for a check, and changes reopen it only with a session to take them', async t => {
   const store = new Store(paths.database); t.after(() => store.close());
   const file = join(root, 'session.jsonl'), url = 'https://github.com/a/b/pull/1', session = '0190a0a0-0000-7000-8000-000000000001'; writeFileSync(file, '');

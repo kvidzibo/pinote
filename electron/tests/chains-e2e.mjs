@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp, skipUndo } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
@@ -289,6 +290,14 @@ try {
   await until(async()=>state(announce)==='in_progress','The last step starts');
   cli('done',String(announce)); await line.waitFor({state:'detached'});
   await until(async()=>!(await pins()).length,'Completed tasks are no longer pinned');
+  // The judge can make a step ready while the one before waits for the user. The line then offers that step, and the one after it once it runs.
+  const reviewed = add('Reviewed','work'), ahead = add('Early','work'), final = add('Final','work'); call('save_chain',{steps:[[reviewed],[ahead],[final]]}); cli('start',String(reviewed));
+  await row(reviewed).and(page.locator('.progress')).waitFor(); assert.equal(await row(ahead).count(),0);
+  const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db')); db.prepare("UPDATE chain_tasks SET status='ready' WHERE note_id=?").run(ahead); db.close();
+  await page.getByRole('button',{name:'Start next in Kitty: Early (work)'}).waitFor(); await shot('before-review'); await page.getByRole('button',{name:'Start next in Kitty: Early (work)'}).click();
+  await until(async()=>state(ahead)==='in_progress' && await summary.getAttribute('aria-label')==='0 of 3 done · next: Final (work)','The line goes on with the step after it');
+  assert.equal(state(reviewed),'in_progress'); await summary.click(); assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['now','now','next']); await shot('before-review-started');
+  for (const id of [reviewed,ahead,final]) cli('done',String(id)); await line.waitFor({state:'detached'});
   // A task-only pick must not erase the earlier, unsaved choice for later tasks.
   await setAutosave(page,false);
   const source = add('Source','work'), moved = add('Moved','work'), replaced = add('Replaced','work'), keptTask = add('Kept','work');

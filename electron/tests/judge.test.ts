@@ -227,6 +227,9 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   // Each action has its own switch, asked again right before it. Without them a verdict is only shown.
   allowed.startsNext = false; done = { changed: true, id: 1, next: [{ id: 2, created_at: 'then' }] }; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.match(lines.at(-1)!, /^Task 2 not started: .*off in the settings$/);
   { const { step, task, why } = LocalStore.tries(database)[0].steps.at(-1)!; assert.deepEqual([step, task], ['not_started', 2]); assert.match(why!, /off in the settings$/); }
+  // A task left to the user has its own switch for that.
+  allowed.startsEarly = true; await judged('finished'); await acts(); assert.ok(!('early' in requests.at(-1)!), 'Not for one that is Done');
+  marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done', ['start', 2]]); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true, early: true }); assert.ok(validParams('judge_done', requests.at(-1)!)); marksDone = true;
   delete allowed.sendsSince; LocalStore.recordInput(database, 1, now, true); await judged('send_back'); assert.deepEqual(await acts(), []); const count = lines.length; assert.match(lines.at(-1)!, /not acted on: sending agents back is off/);
   assert.deepEqual(await acts(), []); assert.equal(lines.length, count, 'Logged once'); assert.equal(verdict()[0], 'send_back');
   allowed.sendsSince = now; open(1); assert.deepEqual(await acts(), [], 'A verdict from before that');
