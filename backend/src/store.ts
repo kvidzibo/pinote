@@ -612,7 +612,7 @@ export class Store {
   tickSuggestion(id:Id,run:string,suggestion:Id,ticked:boolean):boolean {
     return this.transaction(()=>this.suggests()&&this.run('UPDATE suggested_tasks SET ticked=?,chosen=1 WHERE id=? AND note_id=? AND run=? AND created_id IS NULL',Number(ticked),suggestion,id,run).changes>0);
   }
-  /** Creates the ticked ones for a task about to be completed, if the user can see them on it, or the judge completes it. */
+  /** Creates the ticked ones for a task about to be completed, if the user can see them on it, as with a verdict that is only advice, or the judge completes it. */
   private createFollowUps(id:Id,judged?:string):CreatedFollowUps|undefined {
     if(!this.suggests()||!this.row('SELECT 1 FROM suggested_tasks WHERE note_id=? AND ticked=1 AND created_id IS NULL',id)) return;
     const note=this.get(id), run=judged??LocalStore.reviewed(this.database,Number(id),judgedContent({started:this.last_start(id),tag:note.tag,text:note.text,agent_notes:note.agent_notes}));
