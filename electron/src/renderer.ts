@@ -2917,8 +2917,10 @@ function statusList(): readonly TaskStatus[] {
 function statusOf(task: Task): ShownStatus | undefined {
   if (!isProgress(task)) return;
   const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
+  // Kitty finds a tab by its task: with several, it may be one that did not ask.
+  const asked = openQuestion(task)?.session, holders = active?.openTasks?.filter(id => id === task.id).length ?? 0;
   const facts: StatusFacts = { complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
-    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: !!active?.openTasks?.includes(task.id), asked: openQuestion(task)?.session };
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: asked ? holders === 1 : holders > 0, asked };
   const found = situationOf(facts); if (!found) return;
   const status = statusFor(found.situation, statusList());
   return { ...found, status, opens: opensFor(found, status, facts) };

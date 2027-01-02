@@ -120,7 +120,7 @@ export type StatusFacts = {
   verdict?: Pick<TaskVerdict, 'verdict' | 'outdated' | 'at'>; alert?: WatcherAlert;
   /** No running Pi has the task open, and one of its sessions can be resumed. */
   closed?: boolean;
-  /** A running Pi has the task open. */
+  /** A running Pi has the task open; with a question, only one has. */
   open?: boolean;
   /** The state of the session with the judge's question, which need not be the one used last. */
   asked?: OpenQuestion['session'];

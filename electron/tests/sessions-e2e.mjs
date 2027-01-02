@@ -195,7 +195,9 @@ try {
     // Continue resumed sessions is on, but would answer the question.
     await until(async()=>(await page.evaluate(()=>window.pinote.snapshot({view:'active'}))).result.lostSessions[judged.id]===one,'It is the one used last'); await writeFile(kittyLog,''); await until(async()=>{ if ((await readFile(kittyLog,'utf8')).includes('"launch"')) return true; await goes('resumes its Pi session in Kitty').click({timeout:1000}); return false; },'It is resumed again');
     { const { draft, send } = JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch')).find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)); assert.deepEqual([draft,send],['continue',undefined]); }
-    await openIn(judged.id); await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
+    // With two that have the task open, Kitty could show the one that did not ask.
+    await openIn(judged.id); local('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,?)',judged.id,two,iconFile,process.pid,Date.now()); await goes('opens the task page').waitFor(); local('DELETE FROM task_sessions WHERE session=? AND task_id=?',two,judged.id);
+    await goes('goes to its Kitty tab').click(); await page.locator('#notice').getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await shot('judge-not-in-kitty');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
