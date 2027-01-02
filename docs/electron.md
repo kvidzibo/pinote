@@ -1370,7 +1370,7 @@ report you have yet to read.
   They are links or images with a path from `/` or `~` or a `file:///` address, below the draft or in an introduction that
   says they are attached. Pinote copies up to 20 images and 10 Markdown files as it saves the verdict, so they may be gone
   from `/tmp` when you accept. The list names them, and those it could not attach with the reason; the created task names
-  these too. Needs Pinote 0.138.0+ with an external backend.
+  these too. Needs Pinote 0.139.0+ with an external backend.
 - Nothing is created twice. **Undo** brings the task back and keeps the created ones.
 - The judge's card and the details in the [Archive](#archive) list them under **Follow-ups**. The judge log says what was
   suggested and created, and `app.log` the same by number.

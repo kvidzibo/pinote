@@ -583,7 +583,7 @@ export class Store {
         title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id), linked INTEGER NOT NULL DEFAULT 0, files TEXT)`);
       // Made before 0.134.0.
       if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='linked'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN linked INTEGER NOT NULL DEFAULT 0');
-      // Made before 0.138.0.
+      // Made before 0.139.0.
       if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='files'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN files TEXT');
       const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
       this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
