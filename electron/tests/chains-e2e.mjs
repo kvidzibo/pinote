@@ -119,7 +119,7 @@ try {
   for (const request of await requests()) assert.deepEqual([request.startCommand,request.ownStartCommand,request.prompt],[{prompt},true,undefined]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);
   // The task without a folder is reported, not started, and opens no folder picker.
-  await until(async()=>(await page.locator('#notice').textContent()).includes('“No folder” was not started: Its tag has no folder. Start it from its row.'),'The failed start is reported');
+  await until(async()=>await page.locator('#notice > span').textContent()==='“No folder” was not started: Its tag has no folder. Start it from its row.','Only the failed start is reported');
   assert.equal(state(folderless),'active'); await page.locator(`.task-row[data-id="${folderless}"]`).waitFor(); await finishedRow(first).waitFor({state:'detached'});
   const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
   assert.match(log,/Startup task list discarded: data changed\n/);
@@ -147,8 +147,9 @@ try {
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
   const latest = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch')).at(-1);
   assert.deepEqual((await latest()).slice(-4),[':--model',':example/tag',':--thinking',':high']);
-  await page.getByText('Started in Kitty: Last').waitFor();
-  await page.getByRole('button',{name:'Dismiss notice'}).click();
+  // Focus moves last, so a notice would already be there.
+  await until(()=>page.locator(`.task-row[data-id="${last}"]`).evaluate(node=>node.contains(document.activeElement)),'Focus moves to the started task');
+  assert.ok(await page.locator('#notice').isHidden(),'A successful start shows no notice');
   await selectTaskAction(page,old,'Start in Kitty…');
   await until(async()=>(await launched()).at(-1)===old,'Start in Kitty works with old saved options');
   assert.deepEqual((await latest()).slice(-4),[':--model',':example/tag',':--thinking',':off']);
@@ -259,14 +260,13 @@ try {
   await row(migrate).locator('[data-row-element="done"]').click(); await both.click();
   // Undo keeps its time after the start.
   await row(migrate).getByRole('button',{name:/^Undo/}).waitFor();
-  await page.getByText('Started in Kitty: Deploy to staging, Update the API client').waitFor();
   await until(async()=>await row(staging).locator('[data-row-element="done"]').count()===1 && await row(client).locator('[data-row-element="done"]').count()===1,'Both tasks of the next step are in progress');
   assert.deepEqual([state(staging),state(client),state(announce)],['in_progress','in_progress','active']);
   await until(async()=>await summary.getAttribute('aria-label')==='1 of 4 done · next, after both: Announce the release (work)','The chain line follows');
   assert.equal(await row(announce).count(),0);
   assert.equal(await page.locator('#kept > .task-row.progress').count(),2,'The next step stays pinned');
   assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('.task-row.progress')),'The line is under the last current task');
-  await row(migrate).waitFor({state:'detached'}); await page.getByRole('button',{name:'Dismiss notice'}).click();
+  await row(migrate).waitFor({state:'detached'}); assert.ok(await page.locator('#notice').isHidden(),'A successful start shows no notice');
   await shot('chain');
   await summary.click();
   assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['done','now','now','next']);
