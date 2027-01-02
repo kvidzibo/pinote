@@ -146,7 +146,7 @@ const openVerdict = (db: DatabaseSync) => `SELECT v.*,r.file,a.content,a.sent,a.
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
   WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}
-  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.started>r.finished)`; // Also one a crash cut off: nobody judged what it left.
+  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id AND n.started>r.finished)`; // Also one a crash cut off: nobody judged what it left.
 
 /** Whether such a verdict is about a task left to the user as Agent complete, with this content. */
 const waitsForReview = (row: Record<string, unknown>, content: string | undefined) => !!row.complete && !row.answered && row.content === content;
@@ -339,7 +339,8 @@ export class LocalStore {
       store?.write(() => {
         if (!store.db.prepare(`UPDATE task_verdicts SET run=? WHERE run=? AND ${asked ? 'outdated<>0' : `outdated=${JUDGE_AGAIN}`}`).run(old, run).changes) return;
         for (const table of ['verdict_acts', 'judge_done']) store.db.prepare(`UPDATE ${table} SET run=? WHERE run=?`).run(old, run);
-        store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) SELECT ?,task_id,'' FROM verdict_acts WHERE run=?").run(run, old);
+        // Nobody knows more about what the user typed now.
+        store.db.prepare(`INSERT INTO verdict_acts(run,task_id,content) SELECT ?,a.task_id,'' FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run WHERE a.run=? AND json_type(v.commits,'$.untold') IS NULL`).run(run, old);
       });
     } finally { store?.close(); }
   }
@@ -352,7 +353,11 @@ export class LocalStore {
         // A stop without a row in verdict_acts was recorded by a Pi that does not tell what the user types. An interrupted run has neither.
         const untold = asked && !!store.db.prepare('SELECT 1 FROM task_stops WHERE run=? AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=task_stops.run)').get(run);
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
-        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+        if (asked) {
+          store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+          // From now on an interrupted run is a stop like any other, such as for another commit.
+          store.db.prepare('INSERT OR IGNORE INTO task_stops SELECT id,task_id,max(started,finished) FROM task_runs WHERE id=?').run(run);
+        }
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
