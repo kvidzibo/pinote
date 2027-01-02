@@ -1310,6 +1310,8 @@ try {
     },elsewhere);
     call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
     assert.doesNotMatch(await (await leaving).jsonValue(),/task-ring-symbolic/);
+    // Its row leaves over 0.4 s, which moves the rows above it away from the mouse.
+    await page.locator(`[data-id="${elsewhere}"]`).waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));

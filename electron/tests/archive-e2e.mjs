@@ -16,6 +16,8 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+// About noon here, whenever it runs: the headings depend on the day. Before any date is read.
+const ahead = 12-new Date().getUTCHours(); process.env.TZ = `Etc/GMT${ahead>0?'-':'+'}${Math.abs(ahead)}`;
 const root = await mkdtemp(join(tmpdir(), 'pinote-archive-e2e-'));
 const bin = join(root,'bin'), asked = join(root,'model-asked');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
