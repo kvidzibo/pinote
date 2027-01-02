@@ -637,6 +637,10 @@ test('a check the user asked for with Judge off gives advice: follow-ups with an
   // Its file may not even exist. The earlier messages then come with the same note.
   LocalStore.recordRun(paths.database, { id: 'three', task: number, file: join(root, 'gone.jsonl'), started: at + 2000, finished: null, usd: null }); { const db = new DatabaseSync(paths.database + '.local.db'); db.prepare("UPDATE task_runs SET pid=? WHERE id='three'").run(spawnSync('true').pid); db.close(); }
   assert.ok((await judge('three', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /last run was cut off[^]*All is done\./);
+  assert.deepEqual((await snapshot()).advised, { [number]: 'three' }); LocalStore.recordRun(paths.database, { id: 'four', task: number, file, started: at + 3000, finished: at + 3001, usd: null }); assert.equal((await snapshot()).advised, undefined, 'Later work counts');
+  // A reload ends a run that goes on afterwards: the check is then for its real stop.
+  assert.ok((await judge('four', advice)).changed); const four = (finished: number | null) => LocalStore.recordRun(paths.database, { id: 'four', task: number, file, started: at + 3000, finished, usd: null });
+  four(null); assert.equal((await snapshot()).advised, undefined); assert.deepEqual([...LocalStore.judgeRequests(paths.database).keys()], [number]); four(at + 4000); LocalStore.judgeAgain(paths.database, 'four', true); assert.ok((await judge('four', advice)).changed);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

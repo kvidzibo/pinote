@@ -2942,7 +2942,7 @@ function neededFor(task: Task, found: Situated): string | undefined {
   if (verdict && !verdict.outdated) {
     if (verdict.verdict !== 'finished') return verdict.reason;
     // Nothing else was asked for.
-    if (advisedRun(task) && !judgeOn(task)) return `Finished. ${verdict.reason}`;
+    if (advisedRun(task)) return `Finished. ${verdict.reason}`;
     const states = prStates.get(task.id), open = linkedPRs(task).filter(({ url }) => states?.[url] !== 'merged');
     if (open.length && !open.some(({ url }) => states?.[url] === 'closed')) return `Finished. Waits until you merge ${open.map(({ number }) => `#${number}`).join(', ')}`;
     return `Finished. ${outlook?.left ? sentence(outlook.left) : verdict.reason}`;

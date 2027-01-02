@@ -279,9 +279,14 @@ export class LocalStore {
   static recordRun(database: string, run: OrdinaryRun) {
     const store = LocalStore.open(database, true)!;
     try {
-      store.write(() => store.db.prepare(`INSERT INTO task_runs VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
-        .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd), true);
+      store.write(() => {
+        store.db.prepare(`INSERT INTO task_runs VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
+          .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd);
+        // It goes on after a reload. A check the user asked for meanwhile was too early: it is for the real stop.
+        if (run.finished === null && store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=? AND outdated=0').run(JUDGE_AGAIN, run.id).changes)
+          store.db.prepare('INSERT OR IGNORE INTO judge_requests VALUES(?,?)').run(run.task, Date.now());
+      }, true);
     } finally { store.close(); }
   }
 
@@ -361,7 +366,11 @@ export class LocalStore {
         // Without a row in verdict_acts, the run is from a Pi that does not tell what the user types, unless that crashed and left nothing to type in.
         const untold = asked && !!store.db.prepare(`SELECT 1 FROM task_runs r WHERE id=? AND pid<>${INTERRUPTED} AND NOT gone(pid,identity) AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)`).get(run);
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
-        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+        if (asked) {
+          store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+          // A crash whose session file is gone has no end yet. Later runs must count as later.
+          store.db.prepare('UPDATE task_runs SET finished=started-1,pid=? WHERE id=? AND finished IS NULL').run(INTERRUPTED, run);
+        }
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
