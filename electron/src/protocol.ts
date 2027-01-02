@@ -14,6 +14,7 @@ import type { Accepted, ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdic
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
 import type { TaskStatus } from './task-status.ts';
+import type { Uses } from './use-log.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -951,6 +952,8 @@ export type PinoteApi = BackendApi & {
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   perf(records: PerfRecord[]): void;
+  /** Counts what the user opened or did, never what the app does by itself. */
+  logUse<Event extends keyof Uses>(event: Event, name: Uses[Event]): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi } }
