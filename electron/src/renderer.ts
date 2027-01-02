@@ -810,8 +810,10 @@ async function uncover(page?: Layer): Promise<boolean> {
 /** Returns to the list, below a task that is above it. */
 const showList = () => uncover(docked() ? dock!.page : undefined);
 async function showPage(page: Layer): Promise<void> { if (await uncover(page) && layers.at(-1) === page) { logPage(page.kind); page.panel.focus(); } }
+/** Set while the app opens a layer without being asked. */
+let opensItself = false;
 /** Editing is logged as an action, and the phone's report opens by itself. */
-function logPage(kind?: LayerKind): void { if (kind && kind !== 'edit' && kind !== 'phone-report') api.logUse('page', kind); }
+function logPage(kind?: LayerKind): void { if (!opensItself && kind && kind !== 'edit' && kind !== 'phone-report') api.logUse('page', kind); }
 const backLabel = () => layers.length > 1 ? 'Back' : 'Back to tasks';
 /** Whether the user is in the new-task editor, or in the list below `page`, which then must not take or return the focus. */
 const awayFrom = (page: Layer) => inDock(page) ? document.activeElement !== document.body && !page.panel.contains(document.activeElement) : isPage(page) && $('composer').contains(document.activeElement);
@@ -5895,7 +5897,8 @@ function alertSetup(alerts: WatcherAlert[], all = false): void {
     const count = targets().length, name = count > 1 ? `Send ${auto.checked ? 'all ' : ''}${count} alerts` : 'Send alert';
     confirm.querySelector('span')!.textContent = confirm.title = confirm.ariaLabel = name; confirm.querySelector('img')!.src = iconUrl(sendIcon);
   };
-  auto.addEventListener('change', draw); draw(); row.focus(); if (!model) row.click();
+  auto.addEventListener('change', draw); draw(); row.focus();
+  if (!model) { opensItself = true; row.click(); opensItself = false; }
 }
 /** Who should fix this alert: the alert session or the task's own agent. */
 function alertMenu(task: Task): void {
@@ -5984,11 +5987,11 @@ function showAlertRow(ids: number[]): void {
 async function wakeAgent(task: Task, lost?: string): Promise<void> {
   const alert = watcherAlerts.get(task.id);
   if (!alert) return;
-  if (lost) return resumeSession(task, lost, alert.ids);
+  if (lost) { api.logUse('action', 'resume'); return resumeSession(task, lost, alert.ids); }
   // Pi sessions older than the tracking, or a failed read, look closed here.
   if (!alert.open && task.pi_sessions.length) {
     confirmAction('Resume Pi session?', `Pinote found no open Pi for task ${task.id}, but cannot be sure its session is closed. A second copy would write to the same conversation.`,
-      'Resume in Kitty', () => resumeSession(task, undefined, alert.ids));
+      'Resume in Kitty', () => { api.logUse('action', 'resume'); return resumeSession(task, undefined, alert.ids); });
     return;
   }
   if (!alert.open) {
@@ -5996,6 +5999,7 @@ async function wakeAgent(task: Task, lost?: string): Promise<void> {
     const start = customAction('kitty');
     // An edited action may run anything: only a handoff in Kitty gives the task to an agent.
     if (!start || start.mode !== 'kitty' || !start.handoff || !actionForTag(start, task.tag)) { report(`Task ${task.id} has no Pi session to wake. Start one for it first.`); return; }
+    api.logUse('action', 'kitty');
     if (!await runCustomAction(task, start)) return;
   }
   try { await api.wakeAgent(task.id, alert.ids); } catch (error) { throw new Error(ipcMessage(error)); }
