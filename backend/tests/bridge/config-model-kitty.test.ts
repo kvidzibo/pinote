@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel } from '../../src/model.ts';
 import { Store, type Note } from '../../src/store.ts';
-import { LocalStore } from '../../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, type Paths } from '../../src/runtime.ts';
 import { start_in_kitty, custom_command, remote } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
@@ -167,8 +167,9 @@ test('changes to a task the judge completed, and answers, resume its closed sess
   const change = async (run: string, asks = false) => {
     if (store(s => s.get(id)).state !== 'in_progress') store(s => { s.transition(id, 'start'); });
     LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: Date.now(), finished: Date.now(), usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
-    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: asks ? 'needs_user' : 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'x');
-    if (!asks) assert.ok(LocalStore.finish(paths.database, Number(id), run, 'x', [], () => store(s => s.transition(id, 'done'))));
+    const content = store(s => { const { tag, text, agent_notes } = s.get(id); return judgedContent({ started: s.last_start(id), tag, text, agent_notes }); });
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: asks ? 'needs_user' : 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, content);
+    if (!asks) assert.ok(LocalStore.finish(paths.database, Number(id), run, content, [], () => store(s => s.transition(id, 'done'))));
     const { result } = await respond({ protocol: 1, operation: 'request_changes', params: { id: Number(id), revision: store(s => s.get(id)).updated_at, run, message: 'Fix it', command: ['pi'], launchModel: 'x/large', piLaunch: true } }, paths);
     const args = tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1);
     return { result, command: args.slice(args.indexOf('/bin/sh') + 4), launch: JSON.parse(args.find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)) };
