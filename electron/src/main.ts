@@ -22,6 +22,7 @@ import type { SendMode } from '../../pi/field-events.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
+import { useLine } from './use-log.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { compactTitle, imageHashes } from './image-refs.ts';
@@ -1467,6 +1468,10 @@ async function boot() {
     try { trusted(event); } catch { return; }
     const drawn = perf.fromPage(records);
     if (drawn !== undefined) started('listMs', drawn);
+  });
+  ipcMain.on('use', (event, kind: unknown, name: unknown) => {
+    try { trusted(event); } catch { return; }
+    const line = useLine(kind, name); if (line) log(line);
   });
   const loaded = window.loadURL(`${origin}/index.html`);
   // Starting them earlier would delay the first list.
