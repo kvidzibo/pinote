@@ -2105,7 +2105,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingsModel('Summary', summary, summaryLevel, picks, picked => { summary = picked; showSummary(); update(); modal.edited(true); }));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
   // Pi: shared with Pi settings in pi-note.json.
-  const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), acceptCloses = settingSwitch(), autostart = el('select'), endings = el('textarea');
+  const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), acceptCloses = settingSwitch(), resumeContinues = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
   const sendPrompt = settingSwitch(true), commandOnStart = settingSwitch(), agentStart = settingSwitch(), agentDone = settingSwitch(), agentRemove = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
@@ -2174,7 +2174,7 @@ function configurePi(modal: Pane, select?: string): void {
   const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
   ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Older pi-note releases may not support multiple rules.', 'tag-hint'));
   for (const input of [name, prompt, autoPrompt, alertTab, alertPrompt, endings, commandPrefix, ...alertLimits.map(limit => limit.input)]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [enter, duplicate, acceptCloses, toggle, autostart, sendPrompt, commandOnStart, agentStart, agentDone, agentRemove, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [enter, duplicate, acceptCloses, resumeContinues, toggle, autostart, sendPrompt, commandOnStart, agentStart, agentDone, agentRemove, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid text out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
     if (settings && !sendPrompt.checked && !validKittyStartPrompt(autoPrompt.value)) autoPrompt.value = settings.autostartPrompt;
@@ -2226,7 +2226,8 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'),
-    settingRow('Accept closes Pi', acceptCloses, 'Accept & mark Done here also closes the Pi that has the task, and its pane if chosen above. A Pi that is working or has text in its editor stays open.')),
+    settingRow('Accept closes Pi', acceptCloses, 'Accept & mark Done here also closes the Pi that has the task, and its pane if chosen above. A Pi that is working or has text in its editor stays open.'),
+    settingRow('Continue resumed sessions', resumeContinues, 'When you resume closed Pi sessions from a task’s status or the plug in the toolbar, Pi sends continue by itself. Off: it waits in Pi’s editor until you press Enter.')),
   settingSection('Agent tasks',
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
     settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
@@ -2304,7 +2305,7 @@ function configurePi(modal: Pane, select?: string): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = resumeContinues.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     const off = !!judge && judgeOff; judgeOn.disabled = judgeRow.disabled || !judge;
     for (const input of alertModes.inputs) {
       input.disabled = alertRow.disabled || input.value === 'judge' && off || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
@@ -2327,7 +2328,7 @@ function configurePi(modal: Pane, select?: string): void {
     modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || acceptCloses.checked !== !!state.acceptClosesPi || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || !!picks.length || alertsChanged() || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || acceptCloses.checked !== !!state.acceptClosesPi || resumeContinues.checked !== !!state.resumeContinues || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || !!picks.length || alertsChanged() || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -2336,7 +2337,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; startsEarly.checked = !!state.judgeStartsEarly; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; accepts.checked = !!state.judgeAccepts; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; resumeContinues.checked = !!state.resumeContinues; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; startsEarly.checked = !!state.judgeStartsEarly; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; accepts.checked = !!state.judgeAccepts; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2392,13 +2393,13 @@ function configurePi(modal: Pane, select?: string): void {
     const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || acceptCloses.checked !== !!state.acceptClosesPi || nextEnter !== !!state.enterStarts ||
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || acceptCloses.checked !== !!state.acceptClosesPi || resumeContinues.checked !== !!state.resumeContinues || nextEnter !== !!state.enterStarts ||
           nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, acceptClosesPi: state.acceptClosesPi };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, acceptClosesPi: state.acceptClosesPi, resumeContinues: state.resumeContinues };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
-        state.acceptClosesPi = acceptCloses.checked || undefined;
+        state.acceptClosesPi = acceptCloses.checked || undefined; state.resumeContinues = resumeContinues.checked || undefined;
         try { await persist({ judgeActs: judgeDraft(), alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }

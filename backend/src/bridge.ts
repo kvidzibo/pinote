@@ -101,7 +101,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review', 'early'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'send', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
   if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt', 'background'].filter(key => Object.hasOwn(p, key))];
@@ -127,7 +127,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'send' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'length') { if (v !== 'short' && v !== 'medium') invalid(); }
     else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
@@ -168,6 +168,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
+  if (Object.hasOwn(p, 'send') && (!Object.hasOwn(p, 'resume') || !p.prompt)) invalid();
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
@@ -256,7 +257,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   const title = tab_title(note, p.tabTitle);
   // Expanded before anything starts: a command that cannot run for this task launches nothing.
   const command = expand_command(p.command, note, directory, p);
-  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume, background: p.background }); }
+  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume, send: p.send, background: p.background }); }
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;

@@ -153,7 +153,7 @@ prefills an empty editor with its **Draft prompt**, or sends the separate
 [autostart **Prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, or
-for **Resume in Kitty…** the exact resumed session, without a turn; a task whose Pi was closed drafts `continue`. A missing
+for **Resume in Kitty…** the exact resumed session, without a turn; a task whose Pi was closed drafts `continue`, or sends it with **Continue resumed sessions** on. A missing
 or stale revision selects nothing; a resumed session that still has the task selected
 keeps it and gets the draft. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
