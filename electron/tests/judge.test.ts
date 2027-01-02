@@ -113,14 +113,14 @@ test('the user can ask for one check of any task, and only one with Judge on is 
   const { run, content } = LocalStore.openVerdicts(database, [3])[0]; assert.ok(LocalStore.finish(database, 3, run, content, [], () => true, true));
   on.text = 'Fix more'; assert.deepEqual(await judged(), []); assert.equal(known(3)!.missed, 'changed'); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); assert.equal(LocalStore.openVerdicts(database, [3])[0].complete, false, 'Agent complete was about the task before the edit'); assert.equal(known(3)!.missed, undefined);
   // A stop from a Pi that does not tell what the user types is never acted on, nor an interruption. That one looks like a reload for a minute.
-  for (const stops of [false, true]) { agent(3, stops); const db = new DatabaseSync(database + '.local.db'); db.exec(`DELETE FROM verdict_acts WHERE run='run${runs}'`); db.close(); assert.ok(request(3, true)); if (!stops) { assert.deepEqual(await judged(), []); pass(60_000); } assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual([did, known(3)!.left], [[], 'its session ran an older pi-note']); }
+  for (const stops of [false, true]) { agent(3, stops); const db = new DatabaseSync(database + '.local.db'); db.exec('DROP TABLE verdict_acts'); db.close(); assert.ok(request(3, true)); if (!stops) { assert.deepEqual(await judged(), []); pass(60_000); } assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual([did, known(3)!.left], [[], 'its session ran an older pi-note']); }
   on.text = 'Fix it all'; await tick(); assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]]); await tick(); assert.deepEqual(did, [], 'Nor is its next verdict');
   fails = true; agent(3); for (const wait of [0, 60_000, 300_000]) { pass(wait); assert.equal((await judged()).length, 1); } pass(3_600_000); assert.deepEqual(await judged(), []); assert.deepEqual([known(3)!.gaveUp, known(3)!.missed], [true, undefined]);
   fails = false; assert.ok(request(3, true)); assert.deepEqual(await judged(), [[3, normal]], 'Three more tries');
   assert.ok(lines.some(line => /^Check of task 2 asked for by the user, for its verdict and follow-ups only$/.test(line)), lines.join('\n'));
   // A crash that left nothing, not even a session file, stands for the last stop, and not the one before.
   agent(3); pass(10); LocalStore.recordRun(database, { id: 'crashed', task: 3, file: join(root, 'gone.jsonl'), started: now, finished: null, usd: null }); { const db = new DatabaseSync(database + '.local.db'); db.prepare("UPDATE task_runs SET pid=? WHERE id='crashed'").run(spawnSync('true').pid); db.close(); }
-  await judged(); pass(10); assert.ok(request(3, true)); assert.deepEqual(upcoming().map(({ run }) => run), ['crashed']); assert.ok(request(3, false));
+  await judged(); assert.deepEqual([known(3)!.missed, known(3)!.left], ['interrupted', undefined]); pass(10); assert.ok(request(3, true)); assert.deepEqual(upcoming().map(({ run }) => run), ['crashed']); assert.ok(request(3, false));
   // One that is done does not need it any more, also if it is restored.
   assert.ok(request(1, true)); pass(10); notes.prepare("INSERT INTO events VALUES(1,'done',?)").run(new Date(now).toISOString()); assert.deepEqual([...LocalStore.judgeRequests(database).keys()], [4]);
 });

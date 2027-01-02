@@ -144,8 +144,8 @@ const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WH
 export const RELOAD_MS = 60_000;
 /** The same for a task the user asked to have judged: also a run that was interrupted or cut off by a crash, and one whose verdict no longer counts for any reason.
  * An end that nothing explains is that of a reload, or an interruption in an older Pi. */
-const unjudgedAsked = () => `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished),r.started) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE (r.finished IS NOT NULL OR gone(r.pid,r.identity)) AND NOT ${PASSED}
-  AND (s.run IS NOT NULL OR r.finished IS NULL OR r.pid=${INTERRUPTED} OR r.finished<=${Date.now() - RELOAD_MS} OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id))
+const unjudgedAsked = (db: DatabaseSync) => `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished),r.started) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE (r.finished IS NOT NULL OR gone(r.pid,r.identity)) AND NOT ${PASSED}
+  AND (s.run IS NOT NULL OR r.finished IS NULL OR r.pid=${INTERRUPTED} OR r.finished<=${Date.now() - RELOAD_MS}${hasTable(db, 'verdict_acts') ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)' : ''})
   AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id AND n.started>coalesce(r.finished,r.started))
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=r.id AND v.outdated=0)`;
 /** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, whether the user may have typed unnoticed, what it answers, and what is worth knowing. */
@@ -327,7 +327,7 @@ export class LocalStore {
   /** Those of these tasks whose agent stopped and was not judged since, or only before another commit. First those the user `asked` to have judged, also with an interrupted agent or any other outdated verdict. */
   static stops(database: string, tasks: number[], asked: number[] = []): { task: number; run: string; at: number }[] {
     const own = tasks.filter(task => asked.includes(task)), others = tasks.filter(task => !asked.includes(task));
-    return LocalStore.judged(database, db => [...own.length ? db.prepare(unjudgedAsked() + ' AND r.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(own)) : [],
+    return LocalStore.judged(database, db => [...own.length ? db.prepare(unjudgedAsked(db) + ' AND r.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(own)) : [],
       ...db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(others))]
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
@@ -373,7 +373,7 @@ export class LocalStore {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
-        if (!LocalStore.withGone(store.db).prepare(asked ? unjudgedAsked() + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
+        if (!LocalStore.withGone(store.db).prepare(asked ? unjudgedAsked(store.db) + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
         if (asked && !store.db.prepare('SELECT 1 FROM judge_requests WHERE task_id=?').get(task)) return false;
         // Without a row in verdict_acts, the run is from a Pi that does not tell what the user types, unless that crashed and left nothing to type in.
         const untold = asked && !!store.db.prepare(`SELECT 1 FROM task_runs r WHERE id=? AND pid<>${INTERRUPTED} AND NOT gone(pid,identity) AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)`).get(run);

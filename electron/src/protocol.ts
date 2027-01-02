@@ -46,7 +46,7 @@ export type TaskOutlook = { task: number;
   /** The judge failed too often. */ gaveUp?: true;
   /** The user asked for a check that gave no verdict yet: of this stop or the next one. */ asked?: true;
   /** Its PRs are not green yet, so a check would wait. */ held?: true;
-  /** Why a task with Judge on gets no verdict for this stop: its agent was interrupted, or the task changed since the verdict. */ missed?: 'interrupted' | 'changed' };
+  /** Why a task gets no verdict for this stop: its agent was interrupted, or the task changed since the verdict. */ missed?: 'interrupted' | 'changed' };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };

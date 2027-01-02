@@ -353,13 +353,16 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         // Pinote cannot act on a stop that an older pi-note recorded.
         const shown = item ? undefined : verdicts[id];
         const last = shown && shown.at >= stop.at ? shown : undefined;
-        if (last && !last.outdated && last.verdict !== 'needs_user') known.left = OLDER_PI;
+        // It can be about the stop before a crash that left nothing to read.
+        const earlier = !!last && !last.outdated && LocalStore.stops(database, [id], [id]).length > 0;
+        if (last && !last.outdated && !earlier && last.verdict !== 'needs_user') known.left = OLDER_PI;
         if (typeof ready(id, linked, stop.at) === 'string') known.held = true;
         if (row && checks) known.reads = true;
         // One that waits for checks nobody makes, such as those of a draft, does not come.
         if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), judge: row.state === 'judging' ? 'reads' : 'waits', why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
           : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };
         else if ((tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
+        else if (earlier) known.missed = 'interrupted';
         else if (!row && !item && (!last || last.outdated) && mayAct(note)) known.missed = last ? 'changed' : 'interrupted';
       }
       return Object.keys(known).length > 1 ? [known] : [];
