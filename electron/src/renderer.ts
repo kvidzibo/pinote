@@ -4522,7 +4522,6 @@ function drawTasks(): void {
       }
       else parent.insertBefore(row, cursor);
     }
-    for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
   if (pointerInside) for (const [rows, sort] of [[keptRows, state.taskSort], [ordinaryRows, state.taskSort], [progressRows, progressSort()]] as const) {
     const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
@@ -4548,14 +4547,17 @@ function drawTasks(): void {
   reconcile(kept, keptRows); reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
+  let empty: HTMLElement | undefined;
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
     // A match can still be hidden by the filter.
     const searched = findQuery && !current.some(t => found(t) && !listed(t));
-    const empty = el('div', searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
+    empty = el('div', searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
     if (findQuery) empty.append(labelled(button('remove', 'Search the archive', searchArchive), 'Search the archive'),
       labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
-    ordinary.append(empty);
   }
+  // The same buttons stay: replacing them would lose the focus, and a click when it happens between press and release.
+  const before = ordinary.querySelector(':scope > .empty');
+  if (!empty || before?.outerHTML !== empty.outerHTML) { before?.remove(); if (empty) ordinary.append(empty); }
   checklist.classList.toggle('mixed', keptRows.length + ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
   if (!bulkBar.hidden) {
@@ -6082,6 +6084,8 @@ function showAlertRow(ids: number[]): void {
 }
 /** Hands the task's watcher alerts to its agent: the running Pi, or the resumed session when Pi was closed. */
 async function wakeAgent(task: Task, lost?: string): Promise<void> {
+  // The task list is read less often than the alerts: it may not show yet that the session was closed.
+  if (!lost && task.pi_sessions.length && watcherAlerts.get(task.id)?.open === false) { await refreshAfterWrite(); lost = active?.lostSessions?.[task.id]; }
   const alert = watcherAlerts.get(task.id);
   if (!alert) return;
   if (lost) { api.logUse('action', 'resume'); return resumeSession(task, lost, alert.ids); }
@@ -8994,7 +8998,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     const current = now.map(row => { const last = entries?.find(({ run }) => run === row.run); return { key: 'run:' + row.run, task: row.task, now: row, entry: row.state === 'judging' ? last?.id === row.id ? last : undefined : last?.failure ? last : undefined }; });
     // Without that part of the page, a failed try is with the others.
     const above = new Set(current.map(({ now, entry }) => now.id ?? (wanted ? undefined : entry?.id)));
-    const past = (entries ?? []).filter(({ id }) => !above.has(id)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
+    // A recent try without an end may have got one since: it is not shown as cut off until the log is read again.
+    const past = (entries ?? []).filter(({ id, started, ended }) => !above.has(id) && (ended !== null || !stale && !loading || started < performance.timeOrigin)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
     const found = (row: Row) => {
       if (!query) return true;
       const { title, tag } = taskOf(row), { entry } = row;

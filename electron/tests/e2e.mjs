@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
+import './noon.mjs';
 import { launchApp, skipUndo } from './launch.mjs';
 import { seenSettings } from './seen-settings.mjs';
 import { closeApp } from './close-app.mjs';
@@ -67,7 +68,7 @@ const completeMarker=join(root,'completion-committed');
 const editMarker=join(root,'edit-committed');
 const createTagMarker=join(root,'create-tag-committed');
 const frontendBackend=join(root,'backend.mjs');
-await writeFile(frontendBackend,`#!${process.execPath}\nimport {readFileSync,writeFileSync} from 'node:fs';import {spawnSync} from 'node:child_process';let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',s=>input+=s);process.stdin.on('end',()=>{const op=JSON.parse(input).operation;let fault='';try{fault=readFileSync(${JSON.stringify(faultFile)},'utf8');}catch{}if(fault==='slow-add'&&op==='add'){writeFileSync(${JSON.stringify(slowAddMarker)},'dispatched');setTimeout(()=>process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'unknown',message:'Injected delayed add failure'}})),1000);return;}if(fault==='slow-busy-edit'&&op==='edit'){writeFileSync(${JSON.stringify(editMarker)},JSON.parse(input).params.text);setTimeout(()=>process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected delayed edit failure'}})),1500);return;}if((fault==='busy-tag'&&op==='tag')||(fault==='busy-create-tag'&&op==='create_tag')){process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected edit failure'}}));return;}if(op==='snapshot'&&fault==='busy-snapshot-once'){writeFileSync(${JSON.stringify(faultFile)},'busy-snapshot-sent');process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected brief contention'}}));return;}if(op==='snapshot'&&fault==='busy-snapshot-sent')writeFileSync(${JSON.stringify(faultFile)},'busy-snapshot-recovered');if(op===fault){process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:op==='snapshot'?'busy':'unknown',message:'Injected rapid failure'}}));return;}const r=spawnSync(${JSON.stringify(backend)},[],{input,encoding:'utf8',env:process.env});const reply=()=>{process.stdout.write(r.stdout||'');process.stderr.write(r.stderr||'');process.exitCode=r.status??1;};if(fault==='slow-create-tag'&&op==='create_tag'){writeFileSync(${JSON.stringify(createTagMarker)},'committed');setTimeout(reply,1200);return;}if(fault==='slow-edit'&&op==='edit'){writeFileSync(${JSON.stringify(editMarker)},JSON.parse(input).params.text);setTimeout(reply,1200);return;}if(fault==='slow-complete'&&op==='transition'&&JSON.parse(input).params.action==='done'){writeFileSync(${JSON.stringify(completeMarker)},'committed');setTimeout(reply,1000);return;}reply();});`,{mode:0o700});
+await writeFile(frontendBackend,`#!${process.execPath}\nimport {readFileSync,writeFileSync} from 'node:fs';import {spawnSync} from 'node:child_process';let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',s=>input+=s);process.stdin.on('end',()=>{const op=JSON.parse(input).operation;let fault='';try{fault=readFileSync(${JSON.stringify(faultFile)},'utf8');}catch{}if(fault==='slow-add'&&op==='add'){writeFileSync(${JSON.stringify(slowAddMarker)},'dispatched');const parent=process.ppid,held=setInterval(()=>{if(process.ppid===parent&&readFileSync(${JSON.stringify(faultFile)},'utf8')==='slow-add')return;clearInterval(held);process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'unknown',message:'Injected delayed add failure'}}));},20);return;}if(fault==='slow-busy-edit'&&op==='edit'){writeFileSync(${JSON.stringify(editMarker)},JSON.parse(input).params.text);setTimeout(()=>process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected delayed edit failure'}})),1500);return;}if((fault==='busy-tag'&&op==='tag')||(fault==='busy-create-tag'&&op==='create_tag')){process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected edit failure'}}));return;}if(op==='snapshot'&&fault==='busy-snapshot-once'){writeFileSync(${JSON.stringify(faultFile)},'busy-snapshot-sent');process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:'busy',message:'Injected brief contention'}}));return;}if(op==='snapshot'&&fault==='busy-snapshot-sent')writeFileSync(${JSON.stringify(faultFile)},'busy-snapshot-recovered');if(op===fault){process.stdout.write(JSON.stringify({protocol:1,ok:false,error:{code:op==='snapshot'?'busy':'unknown',message:'Injected rapid failure'}}));return;}const r=spawnSync(${JSON.stringify(backend)},[],{input,encoding:'utf8',env:process.env});const reply=()=>{process.stdout.write(r.stdout||'');process.stderr.write(r.stderr||'');process.exitCode=r.status??1;};if(fault==='slow-create-tag'&&op==='create_tag'){writeFileSync(${JSON.stringify(createTagMarker)},'committed');setTimeout(reply,1200);return;}if(fault==='slow-edit'&&op==='edit'){writeFileSync(${JSON.stringify(editMarker)},JSON.parse(input).params.text);setTimeout(reply,1200);return;}if(fault==='slow-complete'&&op==='transition'&&JSON.parse(input).params.action==='done'){writeFileSync(${JSON.stringify(completeMarker)},'committed');setTimeout(reply,1000);return;}reply();});`,{mode:0o700});
 env.PINOTE_BRIDGE_COMMAND=frontendBackend;
 const call = bridgeCaller(backend, [], env);
 call('create_tag',{name:'Work',folder:null});
@@ -1317,6 +1318,8 @@ try {
     },elsewhere);
     call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
     assert.doesNotMatch(await (await leaving).jsonValue(),/task-ring-symbolic/);
+    // Its row leaves over 0.4 s, which moves the rows above it away from the mouse.
+    await page.locator(`[data-id="${elsewhere}"]`).waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));
@@ -2317,7 +2320,7 @@ try {
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await page.waitForFunction(id=>document.querySelector(`[data-id="${id}"]`)?.classList.contains('undoable'),added.id);
   await page.screenshot({path:join(root,'completion-refresh.png')});
-  await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
+  await skipUndo(page); await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
   await writeFile(faultFile,'');
   assert.ok(call('snapshot',{view:'archive'}).notes.some(n=>n.id===added.id));
   await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'archive');
@@ -3356,6 +3359,7 @@ try {
   await selectTaskAction(reopened, added.id, 'Edit text…');
   const recoveryEditor=reopened.locator('.cm-content[aria-label="Task text"]');
   const recoveryText=await sourceValue(recoveryEditor);
+  await writeFile(faultFile,''); // The add fails only now, however long the editor took to open.
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='true');
   assert.equal(await recoveryEditor.evaluate(input=>input.getAttribute('aria-readonly')==='true'),true,'Unknown outcome must freeze already-open editors');
   await reopened.keyboard.type(' MUST NOT BE ACCEPTED');

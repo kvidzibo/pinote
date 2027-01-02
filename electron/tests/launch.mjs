@@ -45,7 +45,8 @@ export async function launchApp({ args = ['--class=pinote-electron'], ...options
       window.setInterval = (run, ms, ...rest) => setInterval(run, ms === 1000 ? 200 : ms, ...rest);
       // For `skipUndo`.
       window.setTimeout = (run, ms, ...rest) => {
-        const id = setTimeout((...values) => { undo.delete(id); run(...values); }, ms, ...rest);
+        // Until then: on a busy machine, a suite could take longer than 5 s to get to Undo.
+        const id = setTimeout((...values) => { undo.delete(id); run(...values); }, ms === 5000 ? 2 ** 31 - 1 : ms, ...rest);
         if (ms === 5000) undo.set(id, run);
         return id;
       };
@@ -58,5 +59,5 @@ export async function launchApp({ args = ['--class=pinote-electron'], ...options
   return app;
 }
 
-// Ends the 5 seconds for which a finished task keeps its row, with Undo, and a notice stays.
+// Ends the 5 seconds for which a finished task keeps its row, with Undo, and a notice stays. Only this ends them.
 export const skipUndo = page => page.evaluate(() => window.__skipUndo());

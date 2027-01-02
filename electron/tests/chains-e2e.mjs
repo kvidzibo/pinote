@@ -270,7 +270,7 @@ try {
   assert.equal(await row(announce).count(),0);
   assert.equal(await page.locator('#kept > .task-row.progress').count(),2,'The next step stays pinned');
   assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('.task-row.progress')),'The line is under the last current task');
-  await row(migrate).waitFor({state:'detached'}); assert.ok(await page.locator('#notice').isHidden(),'A successful start shows no notice');
+  await skipUndo(page); await row(migrate).waitFor({state:'detached'}); assert.ok(await page.locator('#notice').isHidden(),'A successful start shows no notice');
   await shot('chain');
   await summary.click();
   assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['done','now','now','next']);

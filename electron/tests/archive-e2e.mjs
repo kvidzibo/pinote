@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import './noon.mjs';
 import { launchApp } from './launch.mjs';
 import { saveFailure } from './diagnostics.mjs';
 import { closeApp } from './close-app.mjs';

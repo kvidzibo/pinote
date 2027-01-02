@@ -403,8 +403,11 @@ try {
     await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await page.locator('.review-page .verdict-line.alerted',{hasText:'Build failed. The alert session needs your answer: Keep which side?'}).waitFor(); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('[data-status=wait]')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
+    // The alert can show that before the task list, which then is read again.
+    await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend'); ipcMain.handle('backend',async(event,op,...rest)=>{
+      const result = await real(event,op,...rest); if (op==='snapshot' && result.ok && !globalThis.chosen) delete result.result.lostSessions; return result; }); });
     openTask(2147483647);
-    await choose(nobody,'Wake the task’s own agent');
+    await nobody.click(); const wake = page.locator('.alert-choice',{hasText:'Wake the task’s own agent'}); await wake.waitFor(); await app.evaluate(()=>{ globalThis.chosen = true; }); await wake.click();
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
     const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
