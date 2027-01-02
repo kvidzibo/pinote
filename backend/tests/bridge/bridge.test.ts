@@ -615,7 +615,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // With very many newer tasks elsewhere, the judge no longer sees one of the same tag, but its title is still not suggested again.
   if (store.get(id).state !== 'in_progress') undo();
   for (let i = 0; i < 300; i++) store.add(`Elsewhere ${i}`);
-  says({ follow_ups: [{ title: 'rotate LOGS', text: 'x', important: true }] }); const many = await judged(); assert.equal(many.verdict, 'finished'); assert.equal(many.followUps, undefined);
+  says({ follow_ups: [{ title: 'rotate LOGS', text: 'x', important: true }] }); const crowded = await judged(); assert.equal(crowded.verdict, 'finished'); assert.equal(crowded.followUps, undefined);
   assert.equal(input().open_tasks.length, 300); assert.ok(!input().open_tasks.some(({ title }: any) => title === '# Rotate logs'));
 });
 
