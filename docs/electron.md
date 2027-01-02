@@ -1315,12 +1315,10 @@ Questions about creating tasks are never answered: they become [suggested follow
 The judge, a model, decides which questions these are, and can be wrong. The agent is therefore also told what the yes never covers.
 
 **Accepted for you** on the task's page lists each question with its answer and time, while the agent works, once the task is
-Agent complete, and in the archive. It lists only what
-the agent was told. The [judge log](#judge-log) has the message to the agent.
+Agent complete, and in the archive. It lists only what the agent was told. The [judge log](#judge-log) has the message to the agent.
 
-Each time counts as one of **Most send-backs**. It counts for verdicts from after you turned it on, also about a question
-asked before. Turning it off takes back
-answers the agent has not got yet.
+Each time counts as one of **Most send-backs**. The setting counts for verdicts from after you turned it on, also about a
+question asked before. Turning it off takes back answers the agent has not got yet.
 
 Needs pi-note 0.167.0+ in the task's session: an older one doesn't take the answers, and the task **Needs you**. With an external
 backend, it needs Pinote 0.137.0+; until then, such tasks need you.
