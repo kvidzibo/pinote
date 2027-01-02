@@ -9,6 +9,7 @@ test('the personal Start command overrides task commands and autostart once, wit
   configure({ commandOnStart: true, autostart: 'always', autostartWithoutPrompt: true });
   const launched = await open(request(text, 'review'));
   assert.deepEqual(launched.userMessages, [['/review', { expandPromptTemplates: true, deliverAs: 'followUp' }]]);
+  assert.deepEqual(launched.waits, [1000], 'Other extensions load first: they can shadow the template');
   assert.deepEqual(launched.editor.writes, []);
   assert.deepEqual(contextTexts(launched), [text]);
   const resumed = await open(undefined, launched.entries);
@@ -23,6 +24,7 @@ test('a typed Start prompt is sent literally once at Start command priority and 
   configure({ commandOnStart: true, autostart: 'always', autostartPrompt: 'Go' });
   const launched = await open(request(text, { prompt }));
   assert.deepEqual(launched.userMessages, [[prompt, { deliverAs: 'followUp' }]]);
+  assert.deepEqual(launched.waits, [250]);
   assert.deepEqual(launched.editor.writes, []);
   assert.deepEqual(contextTexts(launched), [text]);
   assert.deepEqual((await open(undefined, launched.entries)).userMessages, []);

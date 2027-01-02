@@ -256,8 +256,8 @@ export class PinoteSession {
         attempted = true;
         const { result } = await peer.tool(name, args, this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal);
         if (!current() || this.peer !== peer) throw new PinoteFailure(mutation);
-        // Recover the view separately; never replay an acknowledged write.
-        try { await this.readView(peer, this.signal); } catch { if (current()) this.disconnected(); }
+        // Recover the view separately; never replay an acknowledged write. A read changed nothing.
+        if (mutation || !this.view) try { await this.readView(peer, this.signal); } catch { if (current()) this.disconnected(); }
         if (!current()) throw new PinoteFailure(mutation);
         return result;
       } catch (error) { if (current()) this.failed(error, mutation && attempted); throw new PinoteFailure(mutation && attempted); }

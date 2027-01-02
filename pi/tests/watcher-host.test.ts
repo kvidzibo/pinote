@@ -321,7 +321,7 @@ test('a Pi session reads results and alerts saved by a scheduler in another proc
   }
 });
 
-test('a watcher result alone starts no CLI process, while task changes and due reminders do', async (t) => {
+test('a watcher result or an unchanged task starts no CLI process, while task changes and due reminders do', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-marker-reads-'));
   const names = ['PINOTE_NOTE_COMMAND', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
   const previous = names.map((name) => process.env[name]);
@@ -338,7 +338,9 @@ test('a watcher result alone starts no CLI process, while task changes and due r
   });
   const task = JSON.parse(await cli('add', '--json', '--', 'Selected task'));
   const later = JSON.parse(await cli('add', '--json', '--', 'Scheduled task'));
-  const view = async () => JSON.stringify(await peer.view({ 'native-ui/context': { conversationId: 'reader', state: { selectedId: task.id } } }, new AbortController().signal));
+  const meta = { 'native-ui/context': { conversationId: 'reader', state: { selectedId: task.id } } };
+  const view = async () => JSON.stringify(await peer.view(meta, new AbortController().signal));
+  const context = async () => JSON.stringify(await peer.context(meta, new AbortController().signal));
   const started = async (run: () => Promise<unknown>) => {
     await writeFile(calls, ''); await run();
     return (await readFile(calls, 'utf8')).split('\n').filter(Boolean).length;
@@ -356,6 +358,10 @@ test('a watcher result alone starts no CLI process, while task changes and due r
   await watcherResult();
   assert.equal(await started(view), 0);
   assert.notEqual(await started(view), 0, 'A refresh without a reported change reads tasks again');
+  await context();
+  assert.equal(await started(context), 0, 'An unchanged task is not read again');
+  await cli('edit', String(task.id), 'Changed elsewhere');
+  assert.match(await context(), /Changed elsewhere/);
   await watcherResult();
   await cli('edit', String(task.id), 'Edited task');
   assert.match(await view(), /Edited task/);
