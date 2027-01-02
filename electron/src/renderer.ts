@@ -391,6 +391,8 @@ type StateChanges = {
   templates?: Template[];
   laterChange?: { tasks: Task[]; hide: boolean };
   phoneOnce?: boolean;
+  /** Starts agent turns, so a failed save must not let it through with another write. */
+  resumeContinues?: boolean;
   /** The judge, and what Pinote may do about its verdicts. */
   judgeActs?: JudgeActs;
   alerts?: AlertSession;
@@ -398,7 +400,7 @@ type StateChanges = {
 };
 /** All of them: what is undefined is not allowed. */
 type JudgeActs = { [key in typeof JUDGE_ACTS[number]]: UIState[key] };
-function persist({ recovery, templates, laterChange, phoneOnce, judgeActs, alerts, picks }: StateChanges = {}): Promise<void> {
+function persist({ recovery, templates, laterChange, phoneOnce, resumeContinues, judgeActs, alerts, picks }: StateChanges = {}): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), collapsed }));
@@ -418,6 +420,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, judgeActs, alert
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
     copy.phoneOnce = phoneOnce ?? state.phoneOnce;
     if (copy.phoneOnce === undefined) delete copy.phoneOnce;
+    if (resumeContinues ?? state.resumeContinues) copy.resumeContinues = true; else delete copy.resumeContinues;
     for (const key of JUDGE_ACTS) { Object.assign(copy, { [key]: (judgeActs ?? state)[key] }); if (copy[key] === undefined) delete copy[key]; }
     const session = alerts ? { ...state.alertSession, ...alerts } : state.alertSession;
     if (session) copy.alertSession = JSON.parse(JSON.stringify(session)); else delete copy.alertSession;
@@ -427,6 +430,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, judgeActs, alert
     try { await api.saveState(copy); } finally { savingPicks.delete(laterPicks); }
     if (changes?.length) { state.modelHistory = modelHistory(laterPicks, copy.modelHistory); picks!.splice(0, changes.length); }
     if (phoneOnce !== undefined) state.phoneOnce = phoneOnce;
+    if (resumeContinues !== undefined) state.resumeContinues = copy.resumeContinues;
     if (judgeActs) Object.assign(state, judgeActs);
     if (alerts) state.alertSession = copy.alertSession;
     if (laterChange) state.later = copy.later;
@@ -2396,11 +2400,11 @@ function configurePi(modal: Pane, select?: string): void {
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || acceptCloses.checked !== !!state.acceptClosesPi || resumeContinues.checked !== !!state.resumeContinues || nextEnter !== !!state.enterStarts ||
           nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, acceptClosesPi: state.acceptClosesPi, resumeContinues: state.resumeContinues };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, acceptClosesPi: state.acceptClosesPi };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
-        state.acceptClosesPi = acceptCloses.checked || undefined; state.resumeContinues = resumeContinues.checked || undefined;
-        try { await persist({ judgeActs: judgeDraft(), alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
+        state.acceptClosesPi = acceptCloses.checked || undefined;
+        try { await persist({ resumeContinues: resumeContinues.checked, judgeActs: judgeDraft(), alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }
