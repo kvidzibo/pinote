@@ -85,7 +85,7 @@ export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs' | 'toRead' | 'advice
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
  * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; compacting: boolean; complete: boolean; toRead: boolean; answers?: Accepted[] };
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; compacting: boolean; complete: boolean; toRead: boolean; advice: boolean; answers?: Accepted[] };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -338,7 +338,7 @@ export class LocalStore {
     try {
       store?.write(() => {
         if (!store.db.prepare(`UPDATE task_verdicts SET run=? WHERE run=? AND ${asked ? 'outdated<>0' : `outdated=${JUDGE_AGAIN}`}`).run(old, run).changes) return;
-        store.db.prepare('UPDATE verdict_acts SET run=? WHERE run=?').run(old, run);
+        for (const table of ['verdict_acts', 'judge_done']) store.db.prepare(`UPDATE ${table} SET run=? WHERE run=?`).run(old, run);
         store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) SELECT ?,task_id,'' FROM verdict_acts WHERE run=?").run(run, old);
       });
     } finally { store?.close(); }
@@ -350,8 +350,8 @@ export class LocalStore {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(answers?.length && { answers }) }));
-        // An interrupted run has none.
-        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+        // An interrupted run has none. Nor has a stop recorded by a Pi that does not tell what the user types, which must stay so.
+        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) SELECT ?,?,'' WHERE NOT EXISTS (SELECT 1 FROM task_stops WHERE run=?)").run(run, task, run);
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();

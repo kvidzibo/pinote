@@ -246,6 +246,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       const { task, run, verdict } = item, note = read().get(task);
       if (!note || note.editing || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); record(run, { step: 'outdated', why: 'the task was edited or started again' }); continue; }
+      // Nothing may follow from it. Judge is on now, so it reads this stop as it would have without that.
+      if (item.advice && mayAct(note)) { LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: it was only asked for, and Judge is on now`); record(run, { step: 'outdated', why: 'it was only asked for, and Judge is on now' }); continue; }
       if (item.complete || verdict === 'needs_user' || !mayAct(note)) continue;
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
@@ -315,6 +317,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     // The next tick finds these out of date. After an edit, nobody judges the stop again.
     if (mayAct(note) && linked.some(({ url, head }) => head && commits[url] && commits[url] !== head)) return { next: { why: 'the judge reads it again, as a PR has another commit', judge: 'waits' } };
     if (item.complete || judgedContent(note) !== item.content) return {};
+    if (item.advice && mayAct(note)) return { next: { why: 'the judge reads it again, as Judge is on now', judge: 'waits' } };
     if (verdict === 'needs_user') return { left: 'you have to decide, answer or read something' };
     if (touched) return { left: 'you typed or sent something since' };
     if (!mayAct(note)) return { left: !own ? 'the judge cannot run now' : note.editing ? 'its text is being edited' : judgeable(note) ? 'Judge is off' : 'it is READ ONLY' };
