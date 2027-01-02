@@ -289,7 +289,10 @@ try {
   assert.equal(await item('origin').getAttribute('aria-pressed'),'false'); await shot('row-items');
   await page.keyboard.press('Escape'); await page.locator('#row-items').waitFor({state:'detached'});
   await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).rowToggles?.last==='origin','The switches are saved');
-  await closeApp(app); ({ app, page } = await launch()); await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor();
+  // A task with an unsent answer to what the judge asked before it found the task finished, below.
+  const answered = call('add',{text:'Judged with a PR',tag:'app'});
+  await closeApp(app); await writeFile(stateFile,JSON.stringify({...JSON.parse(await readFile(stateFile,'utf8')),replies:{[answered.id]:{action:'changes',text:'Yes, both',about:7}}}));
+  ({ app, page } = await launch()); await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor();
   assert.equal(await rowItems().getAttribute('title'),'Row items · Right-click to show Agent origin');
   await rowItems().click({button:'right'}); await same(full.filter(id=>id!=='task-id'),'Right-click repeats the last switch');
   await rowItems().click(); await item('task-id').click(); await same(full,'The items are back in their places');
@@ -310,8 +313,8 @@ try {
   assert.ok(await page.locator('#toolbar').evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'The toolbar stays in the window'); await page.screenshot({path:join(root,'row-items-short.png')});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,620)); await page.waitForFunction(()=>innerWidth===880); await page.keyboard.press('Escape');
   // Tasks the judge completed: counted until checked, and changes stay with the task when no session can take them.
-  const judge = (text, at, thinking, prs) => {
-    const { id } = call('add',{text,tag:'app'}), run = 'judged'+id, file = join(root,run+'.jsonl'), db = openStore(database), local = () => openStore(database+'.local.db');
+  const judge = ({ id }, at, thinking, prs) => {
+    const run = 'judged'+id, file = join(root,run+'.jsonl'), db = openStore(database), local = () => openStore(database+'.local.db');
     db.prepare('UPDATE notes SET agent_notes=? WHERE id=?').run(JSON.stringify(prs.length ? {PRs:prs.map(pr=>pr.url)} : {}),id); db.close();
     const note = () => call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
     call('transition',{id,revision:note().updated_at,state:'active',action:'start'});
@@ -321,7 +324,7 @@ try {
     const store = local(); store.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,0,?)').run(id,randomUUID(),file,1,null,at); store.close();
     return { id, file };
   };
-  const merged = judge('Judged with a PR',Date.now()-2000,'low',[{url:'https://github.com/org/repo/pull/31',merge:'c'.repeat(40),checks:'passed'}]), plain = judge('Judged without a PR',Date.now()-1000,'low',[]);
+  const merged = judge(answered,Date.now()-2000,'low',[{url:'https://github.com/org/repo/pull/31',merge:'c'.repeat(40),checks:'passed'}]), plain = judge(call('add',{text:'Judged without a PR',tag:'app'}),Date.now()-1000,'low',[]);
   await writeFile(merged.file,''); // Its session is closed, the other one is gone.
   const archiveButton = count => page.getByRole('button',{name:'Archive'+(count ? ` · ${count} finished by agent, not checked` : ''),exact:true});
   await archiveButton(2).click(); await archive().getByRole('button',{name:'Finished by agent · 2 not checked',exact:true}).click();
@@ -337,7 +340,7 @@ try {
   await archive().getByRole('button',{name:'Undo',exact:true}).click(); await archiveButton(2).waitFor(); assert.ok(await card.getByRole('button',{name:'Looks good',exact:true}).evaluate(node=>node===document.activeElement));
   // Its tag has no folder, so nothing can open the session: the task stays, with the text.
   const changes = card.getByRole('textbox',{name:'Requested changes',exact:true});
-  await card.getByRole('button',{name:'Request changes',exact:true}).click(); await changes.fill('Keep the old order'); await page.keyboard.press('Tab'); await page.keyboard.press('Escape'); await changes.waitFor({state:'detached'});
+  await card.getByRole('button',{name:'Request changes',exact:true}).click(); assert.equal(await changes.inputValue(),'','An answer is no change to this report'); await changes.fill('Keep the old order'); await page.keyboard.press('Tab'); await page.keyboard.press('Escape'); await changes.waitFor({state:'detached'});
   await card.getByRole('button',{name:'Request changes',exact:true}).click(); assert.equal(await changes.inputValue(),'Keep the old order'); await changes.press('Control+Enter');
   await card.getByRole('alert').getByText('Not sent: Its tag has no folder. The task stays in the archive, and your text is kept.',{exact:true}).waitFor(); await shot('judged-failed');
   assert.equal(call('snapshot',{view:'archive'}).notes.some(note=>note.id===merged.id),true); assert.equal(await changes.inputValue(),'Keep the old order');

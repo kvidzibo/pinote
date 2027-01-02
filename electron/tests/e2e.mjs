@@ -492,6 +492,13 @@ try {
     await details.waitFor({state:'detached'}); await row(review).waitFor({state:'detached'});
     assert.deepEqual(LocalStore.requestedChanges(database,open.file),{task:review,text:'Also verify macOS'});
     await untilInPage(page,async id=>!(await window.pinote.loadState()).replies?.[id],review,'Sent changes leave no draft');
+    // Unsent text outlives a completion elsewhere, and a task it cannot be sent for.
+    const note = command => assert.equal(spawnSync(resolve('../backend/bin/note'),['--no-notify',command,String(review)],{env}).status,0);
+    await finish({...work,id:'review-draft',started:Date.now()-2000},'macOS works.'); await row(review).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Request changes',exact:true}).click(); await changes.fill('And Windows'); await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+    note('done'); await row(review).waitFor({state:'detached'}); note('restore'); await filter('all'); await row(review).waitFor(); await selectTaskAction(page,review,'Open task');
+    await details.getByText('Cannot be sent now, as nothing waits for your text · draft is kept',{exact:true}).waitFor(); const unsent = details.locator('.review-reply textarea');
+    assert.equal(await unsent.inputValue(),'And Windows'); await details.getByRole('button',{name:/^Start/}).first().waitFor(); await unsent.fill(''); await page.keyboard.press('Escape'); await details.waitFor({state:'detached'}); note('start'); await filter('review');
     // Accepting completes the task. Undo starts it again, with its report.
     await finish({...work,id:'review-again',started:Date.now()-1000},'macOS is verified too.');
     await row(review).locator('.agent-status').click();
@@ -2597,7 +2604,9 @@ try {
     await page.keyboard.press('Home'); assert.equal(await manage.isVisible(),true);
     await closeSettings(page); await page.keyboard.press('Escape');
     await page.getByRole('dialog',{name:'New-task tag',exact:true}).waitFor({state:'detached'});
-    await openSettingsTab(page,'tags');
+    // As in the tag picker, the tag of the newest task is first. Settings opens on it.
+    await openSettingsTab(page,'tags'); const newest = call('snapshot',{view:'active'}).tags.map(({name})=>name).reverse(); assert.ok(newest.length>1);
+    await manage.getByRole('heading',{name:newest[0],exact:true}).waitFor(); assert.deepEqual(await manage.getByRole('group',{name:'Saved tags',exact:true}).getByRole('button').allTextContents(),newest);
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     const create = page.getByRole('dialog',{name:'New tag',exact:true});
     await create.getByRole('textbox',{name:'Name',exact:true}).fill('pinote');

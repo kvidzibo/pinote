@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { LocalStore } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../pi/extension/local-store.ts';
 import { accountUsage, claudeUsage } from './usage.ts';
 import { commandHistory } from './command-history.ts';
 import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
@@ -17,7 +17,7 @@ import { judgeDetails, judgeLog } from './judge-log.ts';
 import { summarize } from './task-summary.ts';
 import { ModelError } from './ask-model.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
-import { changesMessage } from '../../pi/extension/changes-message.ts';
+import { answerMessage, changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;
@@ -97,11 +97,11 @@ export function validate(request: any): [string, Record<string, any>] {
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   // An older Electron sends the last two. Agents save no follow-up tasks by themselves now.
   if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'accepts', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'judge_try' && Object.hasOwn(p, 'tasks')) allowed = [...allowed, 'tasks'];
+  if (op === 'judge_try') allowed = [...allowed, ...['tasks', 'accepted'].filter(key => Object.hasOwn(p, key))];
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review', 'early'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking', 'asked'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'send', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
   if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt', 'background'].filter(key => Object.hasOwn(p, key))];
@@ -126,8 +126,9 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'asked') { if (!Number.isSafeInteger(v) || Number(v) < 1) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'send' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'accepted' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'length') { if (v !== 'short' && v !== 'medium') invalid(); }
     else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
@@ -168,6 +169,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
+  if (Object.hasOwn(p, 'send') && (!Object.hasOwn(p, 'resume') || !p.prompt)) invalid();
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
@@ -217,28 +219,34 @@ async function startChained(store: Store, p: Record<string, any>) {
   }
 }
 
-/** Reopens a task the judge completed, or goes on with one that is Agent complete, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
+/** Reopens a task the judge completed, or goes on with one that is Agent complete or left to the user with a question, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
  * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
-  const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
+  const id = BigInt(p.id), [{ tag, text: saved, agent_notes }, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
   if (found.at !== undefined && !((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
-  const { state, session, file } = found, prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
+  if (found.asked !== p.asked) conflict(); // A stop can be judged again, with another question.
+  if (found.content !== undefined && found.content !== judgedContent({ started: store.last_start(id), tag, text: saved, agent_notes })) conflict(); // The question was about another text or start.
+  const { state, session, file, question } = found, answers = question !== undefined, text = p.message.replace(/\r\n?/g, '\n');
+  const prompt = answers ? answerMessage(p.id, text, question) : changesMessage(p.id, text); // Only for a new session.
+  if (found.sent) throw new NoteError('You sent an answer already, and its agent has yet to go on.');
   if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
   if (state !== 'open') {
     if (!folder) throw new NoteError('Its tag has no folder.');
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
   }
-  if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
+  if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError(`Its Pi session is gone, and a new one takes at most ${answers ? '2,700' : '3,800'} characters without control characters.`);
   const uncertain = (error: unknown) => error instanceof BridgeError && error.code === 'unknown';
+  const replaces = LocalStore.changesWait(database, p.id); // Before the tasks are locked.
   let undo: (() => void) | undefined;
   await store.reopen(id, p.revision, found.at === undefined ? 'in_progress' : 'done', async note => {
-    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
+    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id), answers);
     const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
   }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
-  return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
+  if (replaces) log('warning', `Task ${p.id}: replaced text that its Pi session had not taken.`);
+  return { changed: true, id: p.id, session: state, ...(answers && { answer: true }), ...(state === 'closed' && { resumed: session }) };
 }
 
 /** Accepts a task and has the Pi sessions that hold it close. They look for that once the task is done, so they are asked first. */
@@ -256,7 +264,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   const title = tab_title(note, p.tabTitle);
   // Expanded before anything starts: a command that cannot run for this task launches nothing.
   const command = expand_command(p.command, note, directory, p);
-  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume, background: p.background }); }
+  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume, send: p.send, background: p.background }); }
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;
@@ -276,15 +284,15 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, followUps, accepted } = await model.snapshot(p.view);
+    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, questions, untaken, followUps, accepted, worthKnowing } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, followUps, accepted, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, suggestedFiles, questions, untaken, followUps, accepted, worthKnowing, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
   if (op === 'judge') return judgeTask(paths.database, p as JudgeRequest, judgeProgress());
-  if (op === 'judge_try') return judgeDetails(paths.database, p.try, p.tasks) ?? conflict();
+  if (op === 'judge_try') return judgeDetails(paths.database, p.try, p.tasks, p.accepted) ?? conflict();
   if (op === 'judge_log') {
     const store = new Store(paths.database, { timeout: 0.1 });
     try { return judgeLog(store, paths.database); } finally { store.close(); }

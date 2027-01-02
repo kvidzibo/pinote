@@ -75,7 +75,7 @@ test('the archive lists a removed task as failed only if its last removal interr
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.139.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.142.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -329,6 +329,10 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
     assert.deepEqual(LocalStore.openVerdicts(paths.database, [id])[0].answers, expected, name); assert.equal(readFileSync(asked, 'utf8').includes('lets the app accept'), !!expected);
   }
 
+  // Once its agent was told, the judge knows that too.
+  const takes = new DatabaseSync(paths.database + '.local.db'); takes.prepare("UPDATE verdict_acts SET taken=1 WHERE run='asks'").run(); takes.close(); reply('Updated.', 2450); run('told', 2400, 2500); LocalStore.recordStop(paths.database, id, 'told');
+  await judge('told'); assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!).accepted_answers, [accepted]); assert.equal(input.accepted_answers, undefined);
+
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
   { const { reason, ...rest } = await judge('two', [open]); assert.deepEqual(rest, { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null }); assert.match(reason, /characters/); }
@@ -433,17 +437,18 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   const accepted = { question: 'Update the docs?', answer: 'Yes.' }, told = async (view: string) => (await call('snapshot', { view })).accepted?.[number]?.map(({ at, ...rest }: any) => (assert.ok(at > 0), rest));
   const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {}, ...(outcome === 'send_back' && { answers: [accepted] }) }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {}, ...(outcome === 'send_back' ? { answers: [accepted] } : { worthKnowing: ['Old files stay.'] }) }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   // One that another commit outdated still counts.
   const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one'); assert.equal(await told('active'), undefined, 'Its agent was not told yet');
   assert.deepEqual(LocalStore.takeSentBack(paths.database, number, file)?.answers, [accepted]); assert.deepEqual(await told('active'), [accepted]); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
+  { const { verdicts, worthKnowing } = await call('snapshot', { view: 'active' }); assert.ok(!('worthKnowing' in verdicts[number])); assert.deepEqual(worthKnowing, { [number]: ['Old files stay.'] }); }
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
   assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);
   const archive = async () => (await call('snapshot', { view: 'archive' })).finishedTasks?.[number], unchecked = async () => (await call('snapshot', { view: 'active' })).unchecked;
   store.transition(next, 'start');
-  const shown = await archive(); assert.deepEqual(await told('archive'), [accepted]);
+  const shown = await archive(); assert.deepEqual(await told('archive'), [accepted]); assert.deepEqual((await call('snapshot', { view: 'archive' })).worthKnowing, { [number]: ['Old files stay.'] });
   assert.deepEqual({ ...shown, sent: shown.sent.map((sent: any) => sent.reason) }, { run: 'two', reason: 'finished', model: 'x/large', thinking: 'low', usd: 0.02, verdicts: 2, checked: false, prs, sent: ['send_back'], session: 'open',
     followUps: [{ id: Number(follow), title: 'Later', state: 'active' }], next: [{ id: Number(next), title: 'Next', state: 'in_progress' }] });
   const check = (checked: boolean) => call('judge_check', { id: number, run: 'two', checked });
@@ -480,7 +485,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   LocalStore.openTask(paths.database, session, file, number);
   const finished = (run: string, at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' }, worthKnowing: [run] }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   const now = Date.now(); finished('one', now);
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
@@ -505,7 +510,45 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   assert.deepEqual(LocalStore.requestedChanges(paths.database, file, number), { task: number, text: 'Fix it' }); assert.equal(await active(), undefined); assert.equal((await change()).error.code, 'conflict');
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
-  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
+  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked, archive.worthKnowing], [undefined, undefined, { [number]: ['two'] }]);
+});
+
+test('an answer to what the judge left to the user goes to its session once, and says why it cannot', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), session = '0190a0a0-0000-7000-8000-000000000001'; writeFileSync(file, '');
+  await call('create_tag', { name: 'work', folder: root });
+  const [id, other] = ['First', 'Other'].map(text => store.add(text, { tag: 'work' })), number = Number(id); store.transition(id, 'start', { pi_session_id: session });
+  LocalStore.openTask(paths.database, session, file, number);
+  const asks = (run: string, at: number) => {
+    LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'needs_user', reason: 'Which machine?', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: store.get(id).text, agent_notes: {} }));
+  };
+  const question = async () => (await call('snapshot', { view: 'active' })).questions?.[number], waits = () => LocalStore.requestedChanges(paths.database, file, number);
+  const answer = (run: string, change = {}) => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run, asked: LocalStore.verdicts(paths.database)[number].at, message: 'Staging', command: ['pi'], ...change }), paths);
+  const now = Date.now() - 10_000; asks('one', now); assert.deepEqual(await question(), { run: 'one', session: 'open' });
+  // The task changed, or its session is on another one.
+  assert.match((await answer('one', { revision: '2026-01-01T00:00:00+00:00' })).error.message, /changed elsewhere/); assert.equal((await answer('none')).error.code, 'conflict'); assert.equal((await answer('one', { asked: 1 })).error.code, 'conflict', 'Another question about the same stop');
+  LocalStore.openTask(paths.database, session, file, Number(other)); assert.equal((await question()).session, 'busy'); assert.match((await answer('one')).error.message, new RegExp(`works on task #${other} now`));
+  LocalStore.openTask(paths.database, session, file, number); assert.equal(waits(), undefined);
+  assert.deepEqual((await answer('one')).result, { changed: true, id: number, session: 'open', answer: true }); assert.equal(store.get(id).state, 'in_progress');
+  assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }); assert.deepEqual(await question(), { run: 'one', session: 'open', sent: true }); assert.match((await answer('one')).error.message, /answer already/);
+  const db = new DatabaseSync(paths.database + '.local.db'); t.after(() => db.close());
+  // An older pi-note compares this with the start of the task, and would send it as requested changes.
+  assert.notEqual(db.prepare('SELECT started FROM requested_changes').get()!.started, store.last_start(id));
+  // It counts as the user's input, and the agent goes on.
+  assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file)); assert.equal((await question()).sent, true, 'Until it does');
+  db.exec('UPDATE requested_changes SET taken=NULL'); asks('between', Date.now() + 500); assert.deepEqual(await question(), { run: 'between', session: 'open' }, 'Another session went on without it'); assert.deepEqual((await call('snapshot', { view: 'active' })).untaken, [number]);
+  LocalStore.requestChanges(paths.database, number, 'other', 'Later', store.last_start(id), true)(); assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }, 'A failed launch brings it back'); assert.ok(LocalStore.takeChanges(paths.database, number, file));
+  asks('two', Date.now() + 1000); assert.deepEqual(await question(), { run: 'two', session: 'open' });
+  // The question was about another text.
+  const { text, updated_at } = store.get(id); store.edit(id, 'Edited', { expected_updated_at: updated_at }); assert.equal(await question(), undefined); assert.equal((await answer('two')).error.code, 'conflict');
+  store.edit(id, text, { expected_updated_at: store.get(id).updated_at });
+  // Closed, without a folder or a Kitty to resume it in: nothing is left behind.
+  LocalStore.openTask(paths.database, session, file, undefined); assert.deepEqual(await question(), { run: 'two', session: 'closed', resume: session });
+  const path = process.env.PATH; t.after(() => { process.env.PATH = path; }); process.env.PATH = join(root, 'none');
+  assert.match((await answer('two')).error.message, /cannot find/); assert.equal(waits(), undefined); process.env.PATH = path;
+  await call('tag_folder', { name: 'work', folder: null }); assert.match((await answer('two')).error.message, /no folder/); await call('tag_folder', { name: 'work', folder: root });
+  rmSync(file); assert.equal((await question()).session, 'gone'); assert.match((await answer('two', { message: 'x'.repeat(4000) })).error.message, /at most 2,700 characters/);
 });
 
 test('follow-ups the judge suggests are created once, with the task they follow, as the user ticked them', async t => {
@@ -533,7 +576,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // What exists already is neither asked for nor suggested again.
   const later = { title: 'Delete old exports', text: 'They hold addresses.', important: true }, idea = { title: 'Export as XLSX', text: 'Dates keep their format.', important: false };
   says({ follow_ups: [later, { title: 'rotate LOGS', text: 'x', important: true }, idea] }); const first = await judged();
-  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, ['# Rotate logs']); assert.equal(input().previous_follow_ups, undefined);
+  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, [{ title: '# Rotate logs', tag: 'work' }, { title: 'Elsewhere', tag: null }]); assert.equal(input().tag, 'work'); assert.equal(input().previous_follow_ups, undefined);
   assert.equal(await suggested(), undefined, 'Not before it waits for the user'); assert.ok((await done(first.run, true)).changed);
   assert.deepEqual(await ticks(), [[later.title, true], [idea.title, false]]);
   assert.ok(await tick(later.title, false, first.run)); assert.ok(await tick(idea.title, true, first.run)); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'Kept by a refresh');
@@ -606,6 +649,12 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   mkdirSync(files); writeFileSync(join(files, 'goal.png'), png(4)); writeFileSync(join(files, 'page.html'), '<p>'); undo(); const shown = `${block('Show more')}\n![Goal](${files}/goal.png)\n[page](${files}/page.html)`;
   says({ to_read: true, follow_ups: [short('Show more')] }); assert.ok((await done((await judged({}, shown)).run, true)).changed); assert.deepEqual(await given(), [[['goal.png', undefined], ['page.html', 'Only PNG, JPEG, GIF and WebP images are supported']]]);
   assert.ok(!store.prune_images([]).includes(hash(png(4)))); says({ to_read: true, follow_ups: [] }); await judged({}, shown); assert.deepEqual(store.prune_images([]), [hash(png(4))]);
+
+  // With very many newer tasks elsewhere, the judge no longer sees one of the same tag, but its title is still not suggested again.
+  if (store.get(id).state !== 'in_progress') undo();
+  for (let i = 0; i < 300; i++) store.add(`Elsewhere ${i}`);
+  says({ follow_ups: [{ title: 'rotate LOGS', text: 'x', important: true }] }); const crowded = await judged(); assert.equal(crowded.verdict, 'finished'); assert.equal(crowded.followUps, undefined);
+  assert.equal(input().open_tasks.length, 300); assert.ok(!input().open_tasks.some(({ title }: any) => title === '# Rotate logs'));
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

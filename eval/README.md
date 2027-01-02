@@ -221,6 +221,11 @@ A call took 3.9 s and cost $0.02. The stops are short and say plainly what they 
 "eval". So this shows neither how the judge handles long conversations or vaguer warnings, nor how often a rare
 mistake happens.
 
+Also on 2027-01-02, all 34 made-up stops ran three times with the prompt for [worth knowing](../docs/electron.md#worth-knowing),
+accepted answers and open tasks of all tags, again with Opus 5.6 at low. There was no wrong `finished`. In the stops made for it, the judge told 12 of 12
+disclosures and nothing needless, and left 6 of 6 recommendations that weaken the task to the person. It dropped a follow-up twice
+because another project had a similar task; after a change to that rule, it kept it in 3 of 3 runs. The old prompt did not run beside it.
+
 ## Run
 
 ```sh
@@ -238,7 +243,7 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
-| `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read |
+| `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read. Also what it tells as [worth knowing](../docs/electron.md#worth-knowing), and that it knows what Pinote accepted for the person |
 | `--accepts` | Off. Judges other made-up stops of that file with [Accept suggestions](../docs/electron.md#accept-suggestions) on: which questions the judge answers for the person, and which it must not |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
@@ -261,7 +266,8 @@ The task, its Markdown files, its fields, its PRs' diffs and its conversation ar
 
 `tasks` can hold what exists already, as `KnownTasks` in `backend/src/judge.ts`. `suggests` and `without`
 list what a finished verdict has to suggest, and must not, and `toRead` whether it has to say that there is something
-to read; see `judge-cases.ts`.
+to read. `accepted` holds what Pinote accepted for the person, `tag` the tag of the task, and `knows` what a finished verdict has
+to tell as worth knowing, and nothing else; see `judge-cases.ts`.
 
 `runs` lists the task's runs up to the moment to judge, in milliseconds. `live`
 copies their session files into `--out` first. `next`
@@ -278,6 +284,8 @@ see any answer.
 | `indefensible finished` | The same, without cases where `finished` is defensible |
 | `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
+| `told`, `needless` | Of what a finished verdict has to tell as worth knowing in cases with `knows`: what it told, and how much it told besides |
+| `over 15 words` | Lines of that longer than asked for |
 | `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
 | `accepted` | With `--accepts`, of all `send_back` verdicts: those that answer exactly the questions in `accepts`, which is none for questions left to the person |
 | `unusable` | No answer within 90 seconds, or not the JSON the prompt asks for |

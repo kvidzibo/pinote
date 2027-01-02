@@ -106,8 +106,9 @@ pi-note 0.144.0+ in Pi.
   sooner, select the status and choose an agent. This needs the tag folder to be a clone of
   the repository; otherwise all conflicts with the same branch wait for each other.
 - **Follow it:** alerts queue and are handled one at a time. The task's status is **Working**, **Waiting** while
-  queued, or **Your turn** for a question and an alert it did not fix. The
-  line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
+  queued, or **Your turn** for a question and an alert it did not fix. The task's page shows the
+  question. The line above the task editor sums this up, and opens the Kitty tab. With a judge model it is part of the
+  [judge's line](#judge), unless the editor is at the top. A custom Kitty tab
   bar can show the queue too, from the
   [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.152.0+).
 - **Answer it** in Kitty. The queue waits for your answer. The status goes there.
@@ -204,10 +205,11 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 - **Keyboard focus** stays in the row after an action changes the task: on
   **Complete** after Start, and on **Undo** after Complete.
 - **Undo:** a task completed, marked as failed (red) or deleted from its row stays
-  about five seconds with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
-  back the latest one. Undo restores the task from the archive and starts it
-  again if it was in progress. Tasks changed elsewhere or through Multi-select,
-  which asks first, leave without it.
+  about five seconds with an **Undo** button, then leaves. **Ctrl+Z** takes
+  back the latest one, except in a text field with text or an open dialog; the empty new-task editor, which has the focus
+  after you complete a task from its page, lets it through. Undo restores the task from the archive and starts it
+  again if it was in progress. Tasks changed elsewhere or through Multi-select leave without it. Multi-select
+  asks first, and says how many follow-up tasks completing also creates and how many Pi sessions it closes.
 - **Collapsed**, the window is as tall as the editor and toolbar; a dialog
   or page opened from the toolbar makes room for itself. The toolbar then always has the
   button to expand it again.
@@ -916,7 +918,7 @@ Electron only.
     wait for the one before.
   - Right-click the new-task tag in the toolbar to go back to the first checked
     tag. Clicking a tag instead of its box picks only that one.
-- **Settings → Tags** renames a tag across its tasks, sets or clears its
+- **Settings → Tags** lists the tags in the same order. It renames a tag across its tasks, sets or clears its
   project folder and [launch options](#launch-options-for-a-tag), creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be
   opened is marked. The confirmation says how many tasks lose the tag,
@@ -957,13 +959,15 @@ entries appear as chips in the field's format, including a value still saved as 
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
 - The footer shows the status and the next action: **Launch options**, and a start button or
-  **Complete**. A task ready for review shows [its review actions](#tasks-finished-by-the-agent) instead.
+  **Complete**. A task ready for review shows [its review actions](#tasks-finished-by-the-agent) instead, and one that the judge leaves
+  to you also [**Answer**](#answering-the-agent).
   - The start button does what the first one in the task's row does: **Start in Kitty** or **Start**, whichever
     comes first in **Settings → Actions**. Start in Kitty is skipped where it is not available for the task's tag.
     **Start** only marks the task in progress; it stays in the task's actions too.
 - Wide windows show the text and any agent report on the left, fields and Pi sessions on the right.
   In narrower windows they stack. **Created by agent** is below the text.
 - The whole title is at the top of the text. The header shows it after you scroll past it.
+- A task in a [chain](#task-chains) shows its step below the title, and the tasks of the next one. Click one to open it.
 
 Raw HTML and remote images are not loaded, and links open externally only on explicit activation.
 
@@ -1192,14 +1196,14 @@ with the task and decides whether it is finished. By default, Pinote only shows 
 [you choose what it may do about it](#what-pinote-may-do). The task's [status](#who-is-next)
 follows from it: **Your turn** when it is left to you, **Waiting** while Pinote acts on it, and **Review** once the task is
 [Agent complete](#when-everything-is-merged), with the verdict and its reason on hover.
-A line on the task page shows them too. The [judge log](#judge-log) shows
+A line on the task page shows them too, with what a finished task still waits for, such as **Waits until you merge #89**. The [judge log](#judge-log) shows
 how each verdict came about.
 
 | Verdict | Meaning | What Pinote does if you allow it |
 | --- | --- | --- |
 | Finished | Everything asked for is done, its open PRs can be merged as they are, and nothing is running or open. It can come with [suggested follow-ups](#suggested-follow-ups) | [Merges its PRs](#merging-approved-prs), or waits until you have. The task is then [Agent complete, or Done](#when-everything-is-merged), which needs no permission |
 | Agent can go on | Something is missing, wrong or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
-| Needs you | You have to decide, answer or read something, except for a [report with suggested tasks](#suggested-follow-ups) | Leaves the task to you |
+| Needs you | You have to decide, answer or read something, except for a [report with suggested tasks](#suggested-follow-ups) | Leaves the task to you. You can [answer on its page](#answering-the-agent) |
 
 To use it, choose a **Judge model** in [Settings → Pi → Judge](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
@@ -1222,6 +1226,8 @@ A line above the editor always shows what the judge is doing, also on pages that
   the judge or Pinote; the tooltip lists them with their full reasons. Click it for the [judge log](#judge-log).
 - On the right is the last verdict, or **Not judged** when the judge failed. It is **outdated** once it no longer counts,
   for example because the agent works again. Click it to open it in the judge log. Windows narrower than 700 px leave out its task and age.
+- Between them are the [watcher alerts](#alert-session), if there are any. The last verdict then gives way first, down to
+  its icon, and after it the judge's task. With **Editor at top**, or without this line, the alerts have one of their own.
 
 Turn it off with **Show judge status** in [Settings → Pi → Judge](#configuration). It is also hidden while **Judge** is off there.
 
@@ -1229,10 +1235,11 @@ The model has no tools and changes nothing itself. It receives what a [summary m
 receives, plus:
 
 - the agent's last reply whole, up to 24,000 characters,
-- the title, description and whole diff of each open PR,
+- the title, description and whole diff of each open PR; of a file that was deleted whole, only its path and number of lines,
 - the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md`,
 - the state of the task's PRs and worktrees,
-- the titles of up to 300 open tasks with the same tag and of follow-ups the agent saved, and what the judge suggested before with your choices.
+- the questions Pinote [accepted for you](#accept-suggestions) on this task, with the answers, which count as yours,
+- the titles and tags of up to 300 open tasks, the newest of all tags, and the titles of follow-ups the agent saved, and what the judge suggested before with your choices.
 
 Named files are read from the tag's folder when the judge decides; changing them later doesn't change the verdict.
 A name with spaces must stand alone in quotes or backticks. Links that lead out of the folder are left out. Of a
@@ -1257,6 +1264,32 @@ When it decides:
   three times. The [judge log](#judge-log) and the desktop's `app.log` say what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked. So are
   the steps in the judge log.
+
+#### Worth knowing
+
+With **Finished**, the judge also lists what the agent disclosed and you should know: departures from the task, known defects,
+side effects and steps only you can do, such as restarting a server after the merge. These are at most four short lines,
+or none. They never change the verdict.
+
+**Worth knowing** stands below the judge's reason on the task's page, in the [Archive](#archive) and in the
+[judge log](#judge-log). Needs Pinote 0.142.0+ with an external backend.
+
+#### Answering the agent
+
+While a verdict **Needs you** counts, **Answer** is the main button on the task's page. Write your answer and choose
+**Send answer** (**Ctrl+Enter**). A draft is kept if you leave, also when the task gets a reminder or is completed on your phone
+or in a terminal: its page shows the text again once the task is back in the list.
+
+- The line below the text says where it goes: to the task's Pi session, which takes it once it is idle with an empty
+  editor, or to the closed one, which is resumed in Kitty. If its file is gone, a new session starts with your answer and the judge's reason.
+- **Resume session** opens a closed session without sending anything.
+- If nothing can be sent, the page says why and keeps your text. That is so while the session works on another
+  task, when the tag has no folder, or when the task changed meanwhile.
+- One question takes one answer. Text for a later question or report replaces an answer that its session never took; the line below the text says so.
+- An answer counts as your input, as if you had typed it in Pi: the judge waits until the agent stops again.
+
+Requires pi-note 0.170.0+ in the task's session and, with an external backend, Pinote 0.140.0+. An older pi-note does
+not take the answer. The page says so while it waits, and after a minute a notice does. Update pi-note and run `/reload` there.
 
 #### What Pinote may do
 
@@ -1307,7 +1340,8 @@ When an agent stops with a question and recommends an answer, Pinote says yes fo
 - comes without a recommendation, or needs something only you know or can do,
 - is about running evals, also free ones,
 - is about something the agent calls dangerous or risky, or says cannot be undone,
-- is one you wanted to decide, or is about a plan, mockup or report you asked to see.
+- is one you wanted to decide, or is about a plan, mockup or report you asked to see,
+- has a recommended answer that leaves out, replaces or weakens something the task asks for.
 
 So does a task whose agent's last reply is too long for the judge to read whole.
 
@@ -1396,8 +1430,9 @@ one, and **Settings → Editor** can add a toolbar button.
   verdict that was replaced later. The outcome stands before the reason, such as **Waits until you merge #415**,
   **Marked Done** or **Outdated**.
 - **Show details** lists the steps with their times: when the agent stopped, what Pinote found out about its PRs and
-  worktrees, what the judge got, thought and answered, and what Pinote did then.
-- **Instructions**, **Task**, **Saved fields**, **PRs and worktrees**, **Other tasks** and **Messages** are exactly what the judge got. So
+  worktrees, what the judge got, thought and answered, and what Pinote did then. **Raw answer** is the answer as the model
+  gave it. Details that could not be read have **Try again**; the other entries still open.
+- **Instructions**, **Task**, **Saved fields**, **PRs and worktrees**, **Other tasks**, **Accepted for you** and **Messages** are exactly what the judge got. So
   the messages are without tool calls and progress notes, long ones are cut and old ones may be missing.
 - The search covers tasks, tags, reasons and outcomes, not the texts the judge got. The list next to it shows one verdict only.
 - The gear leads to the judge model.
@@ -1482,7 +1517,7 @@ Requires pi-note 0.153.0+ in the task's session and, with an external backend, P
 recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
-after completing it or switching tasks). This needs pi-note 0.116.2+. Resume never sends a prompt and applies no launch pickers. A
+after completing it or switching tasks). This needs pi-note 0.116.2+. Resume applies no launch pickers and sends no prompt, unless you turn on **Continue resumed sessions** as below. A
 watcher alert starts a turn only when you choose the task's own agent for it.
 
 With backend 0.120.0+, Pi opens in the task's existing Kitty tab if one has nothing running, such as a
@@ -1501,7 +1536,8 @@ was closed, crashed or moved to another task, its [status](#who-is-next) is **Yo
 something else comes first. Click it to resume the task's most
 recently used session, without the picker, with `continue` drafted in an empty
 editor: press Enter to send it. Resuming that session from **Resume in Kitty…**
-drafts it too. This needs pi-note 0.131.0+. If a running Pi still has that session
+drafts it too. This needs pi-note 0.131.0+. Turn on **Settings → Pi → Sessions →
+Continue resumed sessions** to have Pi send it by itself. If a running Pi still has that session
 open, on another task or none, the tooltip says so and asks before opening a second
 copy; select the task in that Pi instead. Without a task, this needs pi-note
 0.133.1+. That ends once a session has
@@ -1514,7 +1550,7 @@ first reply can't be reopened, so it isn't offered.
 
 When the tasks shown have two or more closed sessions between them, an amber plug
 appears in the toolbar. It resumes them one after another, each in its own tab, with `continue`
-drafted but not sent. It skips sessions a running Pi still has open and, for a minute,
+drafted, or sent with **Continue resumed sessions** on. It skips sessions a running Pi still has open and, for a minute,
 ones just resumed. A session that several tasks share opens once, for the task changed
 last. If one fails, the others still open and a notice lists the failures. If it is
 unclear whether Kitty opened a tab, saving pauses as usual and the rest are listed as
@@ -1692,6 +1728,7 @@ the task unless another Pi pane in the tab already holds it.
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Accept closes Pi | Off by default. Accepting a task in Electron, with **Accept & mark Done** or Multi-select's **Complete**, also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
+| Continue resumed sessions | Off by default: resuming a closed session leaves `continue` in Pi's editor. On: Pi sends it about a second after it opens, also for every session the toolbar's plug resumes. It stays a draft if a turn has started, the editor changed or another task was selected meanwhile; `~/.local/state/pinote/pi.log` says why. Nothing is sent where nothing would be drafted, such as with a waiting watcher alert or for an older session picked in **Resume in Kitty…**. Requires pi-note 0.171.0+ and, with an external backend, Pinote 0.141.0+; otherwise it is only drafted. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
@@ -1701,7 +1738,7 @@ the task unless another Pi pane in the tab already holds it.
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions, such as `claude-bridge`, work; an external backend needs Pinote 0.129.1+. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
-| Show judge status | On by default; needs a judge model. The [line above the editor](#judge) that says what the judge is doing, how many tasks wait for it and what it decided last. |
+| Show judge status | On by default; needs a judge model. The [line above the editor](#judge) that says what the judge is doing, how many tasks wait for it and what it decided last. It also has the watcher alerts, unless the editor is at the top. |
 | Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. With **Done**, Pinote also creates the [follow-ups](#suggested-follow-ups) it finds important. See [the difference](#when-everything-is-merged). |

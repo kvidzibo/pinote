@@ -13,6 +13,7 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
+  'kitty/Show judge status': { changed: 'This line now has the watcher alerts, too, unless the editor is at the top.' },
   'kitty/Reason length': { first: true },
   'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen. A task with a report to read always waits for you.' },
   'kitty/Send agent back': { first: true },

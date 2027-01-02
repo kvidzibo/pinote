@@ -26,7 +26,7 @@ export class ReminderModel {
       store.connection.exec('BEGIN DEFERRED');
       const notes = view === 'active' ? store.notes() : view === 'archive' ? store.archived_notes() : store.scheduled_notes();
       const lost = view === 'active' ? LocalStore.lostSessions(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => n.id)) : {};
-      const openTasks = view === 'active' ? [...LocalStore.openTasks(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => Number(n.id)))] : [];
+      const openTasks = view === 'active' ? [...LocalStore.openTasks(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => Number(n.id)))].flatMap(([id, count]) => Array<number>(count).fill(id)) : [];
       const work = LocalStore.taskRuns(this.paths.database), taskRuns: typeof work = {}, unsummarized: Record<string, number> = {};
       for (const n of notes) if (work[String(n.id)]) taskRuns[String(n.id)] = work[String(n.id)];
       // Unless the user completed it again since.
@@ -36,7 +36,9 @@ export class ReminderModel {
       // In the active list, those that wait for the user's review as Agent complete.
       const starts = view === 'active' ? store.starts() : undefined;
       const started = starts ? new Map(notes.flatMap(n => n.state === 'in_progress' ? [[Number(n.id), judgedContent({ started: starts[String(n.id)], tag: n.tag, text: n.text, agent_notes: n.agent_notes })] as const] : [])) : undefined;
-      const finishedTasks = (started ?? judgeEnded).size ? Object.fromEntries([...LocalStore.finishedTasks(this.paths.database, started)].filter(([id]) => started || judgeEnded.has(id)).map(([id, { at, runs, ...task }]) => [String(id), { ...task,
+      // A sibling, as older clients check the keys of a verdict and of a finished task.
+      const worthKnowing: Record<string, string[]> = {}, apart = <T extends { worthKnowing?: string[] }>(id: string, { worthKnowing: known, ...rest }: T) => { if (known) worthKnowing[id] = known; return rest; };
+      const finishedTasks = (started ?? judgeEnded).size ? Object.fromEntries([...LocalStore.finishedTasks(this.paths.database, started)].filter(([id]) => started || judgeEnded.has(id)).map(([id, { at, runs, ...task }]) => [String(id), { ...apart(String(id), task),
         // Before 0.123.0 only the links were known.
         prs: task.prs ?? (reviewLinks(notes.find(n => Number(n.id) === id)?.agent_notes ?? {}) ?? []).map(url => ({ url })), ...store.outcome(BigInt(id), at, runs) }])) : {};
       // A sibling, as older clients check the keys of a finished task.
@@ -48,8 +50,12 @@ export class ReminderModel {
       const suggestedFiles = Object.fromEntries(Object.entries(suggested).flatMap(([id]) => store.suggestions(BigInt(id), finishedTasks[id].run).flatMap(({ id, files }) => files ? [[String(id), files.map(({ name, path, problem }) => ({ name, path, ...(problem && { problem }) }))]] : [])));
       // Those of a task the user accepted. One the judge completed has them among the rest of what it left.
       const followUps = view === 'archive' ? Object.fromEntries([...store.created_follow_ups()].filter(([id]) => !finishedTasks[id] && notes.some(n => Number(n.id) === id))) : {};
-      const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
-      const verdicts = Object.fromEntries(notes.flatMap(n => n.state === 'in_progress' && judged[String(n.id)] ? [[String(n.id), judged[String(n.id)]]] : []));
+      const judged = view === 'scheduled' ? {} : LocalStore.verdicts(this.paths.database);
+      // What the judge did not complete itself, the user did, after the last verdict.
+      if (view === 'archive') for (const { id, state } of notes) if (state === 'done' && judged[String(id)]?.outdated === false) apart(String(id), judged[String(id)]);
+      const verdicts = Object.fromEntries(notes.flatMap(n => n.state === 'in_progress' && judged[String(n.id)] ? [[String(n.id), apart(String(n.id), judged[String(n.id)])]] : []));
+      const questions = Object.fromEntries(started ? LocalStore.questions(this.paths.database, new Map([...started].filter(([id]) => verdicts[String(id)]?.verdict === 'needs_user' && !verdicts[String(id)].outdated))) : []);
+      const untaken = started ? LocalStore.untaken(this.paths.database) : [];
       const answers = view === 'scheduled' ? {} : LocalStore.accepted(this.paths.database), accepted = Object.fromEntries(notes.flatMap(n => answers[String(n.id)] ? [[String(n.id), answers[String(n.id)]]] : []));
       const known = view === 'archive' ? LocalStore.provenance(this.paths.database) : undefined;
       // Any other report is an agent's own, so a later run says nothing about its age.
@@ -70,7 +76,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, ...(starts ? { starts } : {}), ...lost, ...(openTasks.length ? { openTasks } : {}), ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...(Object.keys(suggested).length ? { suggested } : {}), ...(Object.keys(suggestedFiles).length ? { suggestedFiles } : {}), ...(Object.keys(followUps).length ? { followUps } : {}), ...(Object.keys(accepted).length ? { accepted } : {}) };
+      return { notes, tags, ...(starts ? { starts } : {}), ...lost, ...(openTasks.length ? { openTasks } : {}), ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...(Object.keys(suggested).length ? { suggested } : {}), ...(Object.keys(suggestedFiles).length ? { suggestedFiles } : {}), ...(Object.keys(questions).length ? { questions } : {}), ...(untaken.length ? { untaken } : {}), ...(Object.keys(followUps).length ? { followUps } : {}), ...(Object.keys(accepted).length ? { accepted } : {}), ...(Object.keys(worthKnowing).length ? { worthKnowing } : {}) };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {
