@@ -705,9 +705,9 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeLinksFollowUps: links, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeSends: sends, judgeExpired: expired, judgeExpiredTokens: expiredTokens, judgeReason: length, judgeAccepts: accepts } = durableState;
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeStartsEarly: startsEarly, judgeLinksFollowUps: links, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeSends: sends, judgeExpired: expired, judgeExpiredTokens: expiredTokens, judgeReason: length, judgeAccepts: accepts } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }), ...(supportsBackend(identity.version, 134) && { links }), ...(supportsBackend(identity.version, 137) && { accepts }),
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }), ...(supportsBackend(identity.version, 134) && { links }), ...(supportsBackend(identity.version, 137) && { accepts }), ...(supportsBackend(identity.version, 138) && { startsEarly }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
       ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task) };
   };
@@ -750,10 +750,10 @@ async function boot() {
       return response.ok ? response.result as MergeResult : { failure: response.error.message };
     },
     complete: async (request, task, toRead) => {
-      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === (!!judgeSettings()?.marksDone && !toRead)) as Result<DoneResult>;
+      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === (!!judgeSettings()?.marksDone && !toRead) && (!request.early || !!judgeSettings()?.startsEarly)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async task => { const started = await startChain([task.id], () => { const own = judgeSettings(); return !!own?.on(task) && !!own.marksDone && !!own.startsNext; }); return started.ok && started.result.started.includes(task.id); },
+    start: async (task, allowed) => { const started = await startChain([task.id], allowed); return started.ok && started.result.started.includes(task.id); },
     resume: (task, session, wanted) => resumeOwn(task, session, () => stillJudged(task)() && wanted()),
     notify: () => watching?.refreshSessions(),
     alerted: id => alerts.busy(id), fixed: id => !!watching?.fixUnchecked(id),
@@ -1075,8 +1075,8 @@ async function boot() {
         throw error;
       }
       judge.withdraw();
-      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince, judgeResumes, judgeAccepts, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
-        Object.entries({ 'start next step': judgeStartsNext, 'link follow-ups': judgeLinksFollowUps, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'accept suggestions': judgeAccepts }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
+      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeStartsEarly, judgeLinksFollowUps, judgeSendsSince, judgeResumes, judgeAccepts, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
+        Object.entries({ 'start next step': judgeStartsNext, 'start it before the review': judgeStartsEarly, 'link follow-ups': judgeLinksFollowUps, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'accept suggestions': judgeAccepts }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
       if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, on }) => `${id}${hidden ? ' (hidden)' : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
       const own = next.alertSession;

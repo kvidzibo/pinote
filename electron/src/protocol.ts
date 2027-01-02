@@ -624,6 +624,8 @@ export type UIState = LaunchSelection & {
   judgeMarksDone?: boolean;
   /** What else Pinote may do about a verdict. Without these it is only shown. Completing a task may start the next step of its chain. */
   judgeStartsNext?: boolean;
+  /** So may leaving one to the user as Agent complete, before they accept it. */
+  judgeStartsEarly?: boolean;
   /** The follow-ups it suggests become a chain, in its order, when they are created. */
   judgeLinksFollowUps?: boolean;
   /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
@@ -752,7 +754,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeOff', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeAccepts', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason', 'judgeStatusHidden'] as const;
+export const JUDGE_ACTS = ['judgeOff', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeStartsEarly', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeAccepts', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason', 'judgeStatusHidden'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;
