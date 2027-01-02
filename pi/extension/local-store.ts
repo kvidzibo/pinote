@@ -100,7 +100,7 @@ export type JudgeStep = { at: number; step: 'asked' | 'waited' | 'try' | 'checke
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
   session: string | null; verdict: Verdict['verdict'] | null; reason: string | null; failure: string | null; steps: JudgeStep[] };
 /** A try with what became of its verdict since. `verdict` and `reason` are then the current ones. `id` is negative for a verdict from before tries were saved. */
-export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped, or nobody knows. */ touched: boolean };
+export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
 /** How many steps one try keeps. */
 const MAX_STEPS = 300;
 /** Where the judge's Pi sessions are, beside the database. */
@@ -135,8 +135,12 @@ const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: C
 const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${JUDGE_AGAIN})`;
-/** The same for a task the user asked to have judged: also a run that was interrupted or cut off by a crash, and one whose verdict no longer counts for any reason. */
-const UNJUDGED_ASKED = `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished),r.started) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE (r.finished IS NOT NULL OR gone(r.pid,r.identity)) AND NOT ${PASSED}
+/** How long after /reload a run that waits for a background job can go on. Until then its end is none. */
+export const RELOAD_MS = 60_000;
+/** The same for a task the user asked to have judged: also a run that was interrupted or cut off by a crash, and one whose verdict no longer counts for any reason.
+ * An end that nothing explains is that of a reload, or an interruption in an older Pi. */
+const unjudgedAsked = () => `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished),r.started) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE (r.finished IS NOT NULL OR gone(r.pid,r.identity)) AND NOT ${PASSED}
+  AND (s.run IS NOT NULL OR r.finished IS NULL OR r.pid=${INTERRUPTED} OR r.finished<=${Date.now() - RELOAD_MS} OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id))
   AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id AND n.started>coalesce(r.finished,r.started))
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=r.id AND v.outdated=0)`;
 /** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, whether the user may have typed unnoticed, and what it answers. */
@@ -281,14 +285,9 @@ export class LocalStore {
   static recordRun(database: string, run: OrdinaryRun) {
     const store = LocalStore.open(database, true)!;
     try {
-      store.write(() => {
-        store.db.prepare(`INSERT INTO task_runs VALUES(?,?,?,?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
-          .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd);
-        // It goes on after a reload. A check the user asked for meanwhile was too early: it is for the real stop.
-        if (run.finished === null && store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=? AND outdated=0').run(JUDGE_AGAIN, run.id).changes)
-          store.db.prepare('INSERT OR IGNORE INTO judge_requests VALUES(?,?)').run(run.task, Date.now());
-      }, true);
+      store.write(() => store.db.prepare(`INSERT INTO task_runs VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
+        .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd), true);
     } finally { store.close(); }
   }
 
@@ -323,7 +322,7 @@ export class LocalStore {
   /** Those of these tasks whose agent stopped and was not judged since, or only before another commit. First those the user `asked` to have judged, also with an interrupted agent or any other outdated verdict. */
   static stops(database: string, tasks: number[], asked: number[] = []): { task: number; run: string; at: number }[] {
     const own = tasks.filter(task => asked.includes(task)), others = tasks.filter(task => !asked.includes(task));
-    return LocalStore.judged(database, db => [...own.length ? db.prepare(UNJUDGED_ASKED + ' AND r.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(own)) : [],
+    return LocalStore.judged(database, db => [...own.length ? db.prepare(unjudgedAsked() + ' AND r.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(own)) : [],
       ...db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(others))]
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
@@ -364,13 +363,13 @@ export class LocalStore {
       });
     } finally { store?.close(); }
   }
-  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. `asked`: the user asked for it, so the agent may have been interrupted, and `at` is when the stop that was read ended: a reload can reopen the run. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, advice, answers }: Verdict, content: string, also?: () => void, asked?: { at: number }): boolean {
+  /** False when the agent has gone on meanwhile, or this stop has its verdict. `also` is saved with it, or neither is. `asked`: the user asked for it, so the agent may have been interrupted, unless they took that back meanwhile. */
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs, toRead, advice, answers }: Verdict, content: string, also?: () => void, asked = false): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
-        const stop = LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run);
-        if (!stop || asked && stop.at !== asked.at) return false;
+        if (!LocalStore.withGone(store.db).prepare(asked ? unjudgedAsked() + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
+        if (asked && !store.db.prepare('SELECT 1 FROM judge_requests WHERE task_id=?').get(task)) return false;
         // Without a row in verdict_acts, the run is from a Pi that does not tell what the user types, unless that crashed and left nothing to type in.
         const untold = asked && !!store.db.prepare(`SELECT 1 FROM task_runs r WHERE id=? AND pid<>${INTERRUPTED} AND NOT gone(pid,identity) AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)`).get(run);
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
@@ -729,8 +728,8 @@ export class LocalStore {
       return rows.map(row => ({ id: Number(row.id), run: String(row.run), task: Number(row.task_id), stopped: Number(row.stopped), started: Number(row.started), ended: number(row.ended ?? row.now_at), model: text(row.model), thinking: text(row.thinking), usd: number(row.usd ?? row.now_usd),
         session: text(row.session), verdict: (row.now ?? row.verdict) as JudgeTry['verdict'], reason: text(row.now_reason ?? row.reason), failure: text(row.failure), steps: JSON.parse(String(row.steps)) as JudgeStep[],
         // Without a saved verdict, the agent went on before there was one.
-        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: row.commits === null || judgedPRs(row).advice ? [] : Object.keys(judgedPRs(row).commits), // No merge follows from advice.
-        sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete, touched: !!row.touched || row.commits !== null && judgedPRs(row).untold })).sort((a, b) => b.started - a.started || b.id - a.id);
+        outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: row.commits === null || judgedPRs(row).advice || judgedPRs(row).untold ? [] : Object.keys(judgedPRs(row).commits), // Nothing follows from a merge.
+        sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete, touched: !!row.touched })).sort((a, b) => b.started - a.started || b.id - a.id);
     }) ?? [];
   }
   /** Whether there is anything in the judge log. */
@@ -891,7 +890,7 @@ export class LocalStore {
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
-  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task. `keep` is one to return also if it saved nothing before that or its file is gone.
+  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task. `keep` is one to return also if it saved nothing before that or its file is gone, and marked also if the user interrupted it.
   static settledRuns(database: string, task: number, keep?: string) {
     const store = LocalStore.open(database);
     try {
@@ -901,7 +900,7 @@ export class LocalStore {
         // Its file may be missing, which hides nothing new.
         const end = LocalStore.runEnd(database, store!.db, row), finished = end === undefined && row.id === keep ? Number(row.started) : end;
         return finished == null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
-          fresh: end !== undefined && finished > Number(last?.finished ?? 0), interrupted: row.finished === null || row.pid === INTERRUPTED }];
+          fresh: end !== undefined && finished > Number(last?.finished ?? 0), interrupted: row.finished === null || row.pid === INTERRUPTED || row.id === keep && !store!.db.prepare('SELECT 1 FROM task_stops WHERE run=?').get(keep) }];
       }) };
     } finally { store?.close(); }
   }

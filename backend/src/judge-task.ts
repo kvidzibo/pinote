@@ -237,8 +237,7 @@ function sessions(database: string): string | undefined {
   catch (error) { log('warning', `Judge sessions are not saved: ${(error as NodeJS.ErrnoException).code}`); }
 }
 export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, length, links, accepts, asked, advice, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
-  const stop = LocalStore.stops(database, [id], asked ? [id] : []).find(stop => stop.run === run);
-  if (!stop) return { changed: false };
+  if (!LocalStore.stops(database, [id], asked ? [id] : []).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
     const store = new Store(database, { timeout: 1, readOnly: true });
@@ -257,7 +256,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     let suggested: SuggestedTask[] = [];
     // An earlier list stays with any other verdict, for the next judgement, unless this one comes with its own.
     const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, tasks, links); } finally { store.close(); } };
-    const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits, ...(advice && { advice }) }, content, verdict.verdict === 'finished' || advice ? suggest : undefined, asked && stop);
+    const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits, ...(advice && { advice }) }, content, verdict.verdict === 'finished' || advice ? suggest : undefined, asked);
     if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts${filesNote(suggested.flatMap(({ files = [] }) => files))}.`);
     return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
   };

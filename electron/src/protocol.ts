@@ -603,6 +603,8 @@ export function judgeSource({ judgeModel, judgeOff, launchJudge, taskLaunch }: P
   const own = taskLaunch?.[task.id], choice = own?.created === task.created_at ? own.options.launchJudge : undefined;
   return choice === undefined ? launchJudge && 'default' : choice ? 'own' : undefined;
 }
+/** Why Pinote does nothing about a verdict, also once its PRs are merged. */
+export const OLDER_PI = 'its session ran an older pi-note';
 /** Tasks that ask for an answer on a line of their own or in front of the title are never judged. */
 export const judgeable = ({ text }: { text: string }) => !/^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
 export const TASK_LAUNCH_LIMIT = 5000;

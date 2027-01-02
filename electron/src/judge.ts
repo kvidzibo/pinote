@@ -1,7 +1,7 @@
 // Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeProgress, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, judgeable, type ExpiredCache, type JudgeNow, type TaskOutlook } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, OLDER_PI, judgeable, type ExpiredCache, type JudgeNow, type TaskOutlook } from './protocol.ts';
 import { cacheFacts, cacheGone, cacheWritePrice, minutes, sessionUse, thousands } from './session-cache.ts';
 import { judgedContent, LocalStore, TAKE_MS, type JudgeStep, type JudgeTry, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
@@ -321,7 +321,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (verdict === 'needs_user') return { left: 'you have to decide, answer or read something' };
     if (touched) return { left: 'you typed or sent something since' };
     if (!mayAct(note)) return { left: !own ? 'the judge cannot run now' : note.editing ? 'its text is being edited' : judgeable(note) ? 'Judge is off' : 'it is READ ONLY' };
-    if (item.untold) return { left: 'its session ran an older pi-note' };
+    if (item.untold) return { left: OLDER_PI };
     const held = (blocked.has(run) || unmerged.has(run)) && holds.get(run);
     if (verdict === 'send_back') {
       const left = notSent(item);
@@ -353,7 +353,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         // Pinote cannot act on a stop that an older pi-note recorded.
         const shown = item ? undefined : verdicts[id];
         const last = shown && shown.at >= stop.at ? shown : undefined;
-        if (last && !last.outdated && last.verdict !== 'needs_user') known.left = 'its session ran an older pi-note';
+        if (last && !last.outdated && last.verdict !== 'needs_user') known.left = OLDER_PI;
         if (typeof ready(id, linked, stop.at) === 'string') known.held = true;
         if (row && checks) known.reads = true;
         // One that waits for checks nobody makes, such as those of a draft, does not come.
@@ -368,7 +368,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Asks for one check of a task's last stop, or the next one, or takes that back. False when nothing changed, as with a verdict that counts. */
   const request = (task: number, on: boolean): boolean => {
     const note = tasks().find(({ id }) => id === task), stop = LocalStore.lastStop(database, task), over = !!note && !!stop && !stop.working && stop.at >= (Date.parse(note.started) || 0);
-    const done = on && over && !LocalStore.stops(database, [task], [task]).length, changes = !done && LocalStore.requestJudge(database, task, on ? now() : null);
+    const last = on && over && !LocalStore.stops(database, [task], [task]).length ? LocalStore.verdicts(database)[task] : undefined, done = !!last && !last.outdated && last.at >= stop!.at, changes = !done && LocalStore.requestJudge(database, task, on ? now() : null);
     if (on && over && changes) tries.delete(stop.run);
     log(`Check of task ${task} ${on ? 'asked for' : 'taken back'} by the user${!on ? changes ? '' : ': there was none' : done ? ': not needed, as it has a verdict' : !changes ? ': it is not open' : !over ? ', once its agent stops' : ''}${on && note && !mayAct(note) ? ', for its verdict and follow-ups only' : ''}`);
     changed(false); return changes;

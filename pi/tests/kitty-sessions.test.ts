@@ -128,10 +128,10 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   busy = false; t.mock.timers.tick(500); assert.deepEqual(stops(), [task.id]);
   await turn({ aborted: true }); assert.deepEqual(stops(), []); assert.equal(LocalStore.lastStop(database, task.id)!.touched, false);
   client.editor.text = 'typed before that'; await turn({ aborted: true }); assert.equal(LocalStore.lastStop(database, task.id)!.touched, true); client.editor.text = '';
-  const [stop] = LocalStore.stops(database, [task.id], [task.id]), { run } = stop; assert.ok(LocalStore.recordVerdict(database, task.id, run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, '', undefined, stop)); assert.equal(LocalStore.openVerdicts(database, [task.id])[0].untold, false, 'This Pi tells what the user types');
+  const [{ run }] = LocalStore.stops(database, [task.id], [task.id]); assert.ok(LocalStore.requestJudge(database, task.id, Date.now())); assert.ok(LocalStore.recordVerdict(database, task.id, run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, '', undefined, true)); assert.equal(LocalStore.openVerdicts(database, [task.id])[0].untold, false, 'This Pi tells what the user types');
   busy = true; await turn();
   await fire('session_shutdown', { reason: 'reload' }); assert.deepEqual(stops(), []);
-  { const [stop] = LocalStore.stops(database, [task.id], [task.id]); assert.ok(LocalStore.recordVerdict(database, task.id, stop.run, { verdict: 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, '', undefined, stop)); assert.equal(LocalStore.openVerdicts(database, [task.id])[0].untold, true, 'Nothing is done before the job returns'); }
+  assert.deepEqual(LocalStore.stops(database, [task.id], [task.id]), [], 'Nor for a check the user asks for');
   await fire('session_start', { reason: 'reload' }); t.mock.timers.tick(500); assert.deepEqual(stops(), [], 'The job survives a reload');
   await fire('session_shutdown', { reason: 'quit' }); assert.deepEqual(stops(), [task.id], 'Nothing can wake a closed session');
 });

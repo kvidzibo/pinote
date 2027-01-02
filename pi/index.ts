@@ -18,7 +18,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { describeFailure } from './failure-cause.ts';
 import { backgroundWork, childReports, sessionCost } from './extension/local.ts';
-import { LocalStore, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
+import { LocalStore, RELOAD_MS, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
 import { changesMessage } from './extension/changes-message.ts';
@@ -416,7 +416,7 @@ export default function pinote(pi: ExtensionAPI): void {
         awaitChildren(ctx);
         const carried = waitingRuns.get(piSession); waitingRuns.delete(piSession);
         // Not one left by an earlier /reload that disabled this extension.
-        if (carried?.work.finished && Date.now() - carried.work.finished < 60_000 && carried.entries === ctx.sessionManager.getEntries().length) {
+        if (carried?.work.finished && Date.now() - carried.work.finished < RELOAD_MS && carried.entries === ctx.sessionManager.getEntries().length) {
           run = Object.assign(carried.work, { finished: null, usd: null });
           writeRun(run);
         }

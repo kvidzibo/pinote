@@ -614,10 +614,11 @@ test('a check the user asked for with Judge off gives advice: follow-ups with an
   const tasks = [{ title: 'Keep the queue', text: 'It is lost.', important: true }, { title: 'Show the time', text: '', important: false }];
   writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\nprintf '%s\\n' "$*" > '${asked}'; cat >> '${asked}'\n${piSays(JSON.stringify({ reason: 'Read it.', verdict: 'needs_user', follow_ups: tasks }))}\n`, { mode: 0o700 });
   const id = store.add('READ ONLY: review the queue'), number = Number(id), at = Date.now(), said = (role: string, stopReason: string, text: string) => JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role, stopReason, content: text } }) + '\n'; store.transition(id, 'start');
-  const judge = (run: string, options = {}) => { const { tag, text, agent_notes, updated_at } = store.get(id); return call('judge', { id: number, revision: updated_at, run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [], ...options }); };
+  const judge = (run: string, options: { asked?: boolean } = {}) => { const { tag, text, agent_notes, updated_at } = store.get(id); if (options.asked) LocalStore.requestJudge(paths.database, number, Date.now() + 1); return call('judge', { id: number, revision: updated_at, run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [], ...options }); };
   const snapshot = () => call('snapshot', { view: 'active' }), advice = { asked: true, advice: true };
   // Nothing was recorded as a stop, and the agent had not replied.
-  writeFileSync(file, said('user', '', 'go') + said('assistant', 'toolUse', 'Reading the queue.')); LocalStore.recordRun(paths.database, { id: 'one', task: number, file, started: at - 5, finished: at + 5, usd: null }); LocalStore.requestJudge(paths.database, number, at);
+  writeFileSync(file, said('user', '', 'go') + said('assistant', 'toolUse', 'Reading the queue.')); LocalStore.recordRun(paths.database, { id: 'one', task: number, file, started: at - 5, finished: at + 5, usd: null });
+  assert.deepEqual(await judge('one', { asked: true }), { changed: false }, 'Its Pi may be reloading'); LocalStore.recordInterruption(paths.database, number, 'one');
   assert.deepEqual(await judge('one'), { changed: false }, 'Only for a request'); assert.ok((await judge('one', advice)).changed); const sent = readFileSync(asked, 'utf8');
   assert.match(sent, /The person asked for this check only to see/); assert.match(sent, /The agent's last run was cut off/); assert.match(sent, /"text":"Reading the queue\.","interrupted":true/); assert.equal(LocalStore.judgeRequests(paths.database).size, 0, 'Used up');
   assert.deepEqual(await judge('one', advice), { changed: false }, 'Once');
@@ -637,13 +638,12 @@ test('a check the user asked for with Judge off gives advice: follow-ups with an
   // Its file may not even exist. The earlier messages then come with the same note.
   LocalStore.recordRun(paths.database, { id: 'three', task: number, file: join(root, 'gone.jsonl'), started: at + 2000, finished: null, usd: null }); { const db = new DatabaseSync(paths.database + '.local.db'); db.prepare("UPDATE task_runs SET pid=? WHERE id='three'").run(spawnSync('true').pid); db.close(); }
   assert.ok((await judge('three', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /last run was cut off[^]*All is done\./);
-  assert.deepEqual((await snapshot()).advised, { [number]: 'three' }); LocalStore.recordRun(paths.database, { id: 'four', task: number, file, started: at + 3000, finished: at + 3001, usd: null }); assert.equal((await snapshot()).advised, undefined, 'Later work counts');
-  // A reload ends a run that goes on afterwards: the check is then for its real stop.
-  assert.ok((await judge('four', advice)).changed); const four = (finished: number | null) => LocalStore.recordRun(paths.database, { id: 'four', task: number, file, started: at + 3000, finished, usd: null });
-  four(null); assert.equal((await snapshot()).advised, undefined); assert.deepEqual([...LocalStore.judgeRequests(paths.database).keys()], [number]); four(at + 4000); LocalStore.judgeAgain(paths.database, 'four', true);
-  const read = { at: at + 3001 }, content = judgedContent({ started: store.last_start(id), tag: store.get(id).tag, text: store.get(id).text, agent_notes: store.get(id).agent_notes }); assert.equal(LocalStore.recordVerdict(paths.database, number, 'four', { verdict: 'finished', reason: 'Early.', model: null, thinking: null, usd: null, commits: {} }, content, undefined, read), false, 'It read an earlier end');
-  assert.ok((await judge('four', advice)).changed);
+  // A reply before the run went on does not pass for its outcome either.
+  const four = join(root, 'four.jsonl'), later = (text: string) => text.replace(new Date(at).toISOString(), new Date(at + 3000).toISOString()); writeFileSync(four, later(said('assistant', 'stop', 'The job runs.')) + later(said('assistant', 'toolUse', 'Reading its result.')));
+  LocalStore.recordRun(paths.database, { id: 'four', task: number, file: four, started: at + 3000, finished: at + 3001, usd: null }); LocalStore.recordInterruption(paths.database, number, 'four'); assert.equal((await snapshot()).advised, undefined, 'Later work counts');
+  assert.ok((await judge('four', advice)).changed); assert.match(readFileSync(asked, 'utf8'), /last run was cut off[^]*Reading its result\./);
   // Nothing completes the task by it, also not a desktop that does not know advice: that compares the content as it is saved.
+  const content = judgedContent({ started: store.last_start(id), tag: store.get(id).tag, text: store.get(id).text, agent_notes: store.get(id).agent_notes });
   { const db = new DatabaseSync(paths.database + '.local.db'); assert.match(String(db.prepare("SELECT content FROM verdict_acts WHERE run='four'").get()!.content), new RegExp(`^idle:${content}$`)); db.close(); }
   LocalStore.changeVerdict(paths.database, 'four', 'finished', 'Done.'); assert.equal(LocalStore.finish(paths.database, number, 'four', content, [], () => true, true), false);
 });
