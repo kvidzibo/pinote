@@ -469,6 +469,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.accepted !== undefined && (!record(result.accepted) || !Object.entries(result.accepted).every(([key, answers]) => id(Number(key)) && String(Number(key)) === key && list(answers, answer => shaped(answer, { at: count, ...acceptedAnswer }))))) return false;
     if (result.suggested !== undefined && (!record(result.suggested) || !Object.entries(result.suggested).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, task =>
       shaped(task, { id, title: v => str(v), text: v => typeof v === 'string', important: v => typeof v === 'boolean', ticked: v => typeof v === 'boolean', linked: maybe(v => v === true) }))))) return false;
+    if (result.suggestedFiles !== undefined && (!record(result.suggestedFiles) || !Object.entries(result.suggestedFiles).every(([key, files]) => id(Number(key)) && String(Number(key)) === key && list(files, file =>
+      shaped(file, { name: v => str(v), path: v => str(v), problem: maybe(v => str(v)) }))))) return false;
     return Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;

@@ -2875,7 +2875,7 @@ function judgedComplete({ id }: Pick<Task, 'id'>): FinishedByAgent | undefined {
 /** Ticks of suggested follow-ups changed here: until a list read since has them, and by task, whether all of them were saved. */
 const tickChoices = new Map<number, { ticked: boolean }>(), tickSaves = new Map<number, Promise<boolean>>();
 /** What the judge suggests to create once such a task is done. */
-function followUps(task: Pick<Task, 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
+function followUps(task: Pick<Task, 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, files: active?.suggestedFiles?.[item.id], ...tickChoices.get(item.id) })); }
 /** Accepting, with the tasks it creates. */
 function acceptLabel(task: Pick<Task, 'id'>): string {
   const count = followUps(task).filter(({ ticked }) => ticked).length;
@@ -8544,11 +8544,11 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
 /** The follow-ups of a task that waits for the user, to choose which ones accepting it creates. */
 function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement {
   const box = el('div', undefined, 'follow-ups'), heading = el('h3', 'Suggested follow-ups'); heading.id = `follow-ups-${task}`; box.setAttribute('role', 'group'); box.setAttribute('aria-labelledby', heading.id);
-  box.append(heading, el('p', 'The judge ticked the important ones. Accepting creates what is ticked' + (tasks.length > 1 && tasks.every(({ linked }) => linked) ? ', linked in this order.' : '.')), ...tasks.map(({ id, title, text, ticked }) => {
+  box.append(heading, el('p', 'The judge ticked the important ones. Accepting creates what is ticked' + (tasks.length > 1 && tasks.every(({ linked }) => linked) ? ', linked in this order.' : '.')), ...tasks.map(({ id, title, text, ticked, files = [] }) => {
     const label = el('label', undefined, 'follow-up'), tick = settingCheckbox(ticked), words = el('span'); tick.value = String(id);
     tick.addEventListener('change', () => void track(tickFollowUp(task, run, id, tick.checked)));
     const draft = text.includes('\n'); // The whole task as its agent wrote it, beginning with the title.
-    words.append(el('strong', title), ...text && !draft ? [el('span', text)] : []); label.append(tick, words); if (!draft) return label;
+    words.append(el('strong', title), ...text && !draft ? [el('span', text)] : [], ...files.map(listedFile)); label.append(tick, words); if (!draft) return label;
     const row = el('div', undefined, 'follow-up-draft'), body = el('p', title.endsWith('…') ? text : text.slice(text.indexOf('\n')).trim()); body.id = `follow-up-${id}`;
     const show = (open: boolean) => {
       const toggle = button(open ? archiveIcons.hide : archiveIcons.details, open ? 'Hide details' : 'Show details', () => { show(!open).focus(); });
@@ -8557,6 +8557,11 @@ function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement 
     show(false); return row;
   }));
   return box;
+}
+/** A file the created task brings, or why it does not. */
+function listedFile({ name, path, problem }: NonNullable<FollowUp['files']>[number]): HTMLElement {
+  const line = el('span', undefined, 'follow-up-file' + (problem ? ' missing' : '')), icon = el('img'); icon.src = `icons/${problem ? 'notice-warning-symbolic' : 'lucide-file-text'}.svg`; icon.alt = '';
+  line.title = path; line.append(icon, el('span', problem ? `${name}: not attached. ${problem}` : name)); return line;
 }
 async function tickFollowUp(task: number, run: string, suggestion: number, ticked: boolean): Promise<void> {
   const choice = { ticked }, show = () => { renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task)?.update?.(); };

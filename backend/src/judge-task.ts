@@ -8,10 +8,11 @@ import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension, type AskProgress } from './ask-model.ts';
 import { imageHashes, MARKDOWN } from './images.ts';
+import { fileProblem, type ListedFile } from './listed-files.ts';
 import { judge, sameTitle, type FollowUp, type KnownTasks, type ReasonLength, type Spec, type Work } from './judge.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
-import { NoteError, Store, type Id, type Note, type SuggestedTask } from './store.ts';
+import { NoteError, Store, type Id, type Note, type SuggestedFile, type SuggestedTask } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
@@ -188,6 +189,25 @@ function knownTasks(store: Store, { id, tag }: Note, runs: { started: number; fi
   const saved = store.outcome(id, Date.now(), runs.map(({ started, finished }) => [started, finished])).followUps;
   return { open: store.open_notes(tag).filter(note => note.id !== id && note.tag === tag && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title }) => title), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
 }
+/** What the agent listed with its drafts, within the limits of `add`. They are read before anything is saved, and one that cannot be used costs nothing else. */
+async function readFiles(paths: string[]): Promise<ListedFile[]> {
+  const { readImage, readMarkdown } = await import('./preview.ts'), files: ListedFile[] = []; let images = 0, documents = 0;
+  for (const path of paths) try {
+    const markdown = /\.md$/i.test(path);
+    if (markdown ? documents === 10 : images === 20) { files.push({ path, problem: markdown ? 'More than 10 Markdown files' : 'More than 20 images' }); continue; }
+    files.push({ path, preview: markdown ? readMarkdown(path) : await readImage(path) }); if (markdown) documents++; else images++;
+  } catch (error) {
+    if (cancellationSignal.aborted) throw error;
+    files.push({ path, problem: fileProblem(error) });
+  }
+  return files;
+}
+/** How many files came with the suggested tasks, and why others did not. */
+function filesNote(files: SuggestedFile[]): string {
+  const problems = new Map<string, number>(); for (const { problem } of files) if (problem) problems.set(problem, (problems.get(problem) ?? 0) + 1);
+  const skipped = [...problems].map(([problem, count]) => `${count} ${problem}`).join(', ');
+  return files.length ? `; files: ${files.filter(({ problem }) => !problem).length} attached, ${files.filter(({ problem }) => problem).length} skipped${skipped && ` (${skipped})`}` : '';
+}
 /** Without a folder for it, a judgement is only not saved as a session. */
 function sessions(database: string): string | undefined {
   const directory = judgeSessions(database);
@@ -204,12 +224,13 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   };
   if (!read(() => true)) return { changed: false };
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
-  const save = ({ followUps = [], ...verdict }: Omit<Verdict, 'commits'> & { followUps?: FollowUp[] }): JudgeResult => {
+  const save = async ({ followUps = [], ...verdict }: Omit<Verdict, 'commits'> & { followUps?: FollowUp[] }): Promise<JudgeResult> => {
+    const tasks: (Omit<FollowUp, 'files'> & { files?: ListedFile[] })[] = []; for (const { files, ...task } of followUps) tasks.push({ ...task, ...(files && { files: await readFiles(files) }) });
     let suggested: SuggestedTask[] = [];
     // An earlier list stays with any other verdict, for the next judgement.
-    const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, followUps, links); } finally { store.close(); } };
+    const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, tasks, links); } finally { store.close(); } };
     const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content, verdict.verdict === 'finished' ? suggest : undefined);
-    if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts.`);
+    if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts${filesNote(suggested.flatMap(({ files = [] }) => files))}.`);
     return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
   };
   try {
@@ -226,7 +247,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     size += found.specs.reduce((sum, { text }) => sum + (text?.length ?? 0), 0);
     if (size > MAX_READ) {
       const reason = `The judge reads at most ${MAX_READ.toLocaleString('en')} characters of pull requests and Markdown files, and these have more. Check them yourself.`;
-      return save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
+      return await save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
     }
     const { runs } = LocalStore.settledRuns(database, id), tasks = read((store, note) => knownTasks(store, note, runs));
     if (!tasks) return { changed: false };
@@ -234,7 +255,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
     const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
     const known = [...tasks.open, ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
-    return save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
+    return await save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;
     const { cause } = error as Error;

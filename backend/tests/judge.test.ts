@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { judgeSessions, LocalStore } from '../../pi/extension/local-store.ts';
 import { judgeDetails } from '../src/judge-log.ts';
-import { parseVerdict } from '../src/judge.ts';
+import { draftedTasks, parseVerdict } from '../src/judge.ts';
 
 test('the judge log reads from a session what the judge got, and its last answer', t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-log-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
@@ -41,11 +41,21 @@ test('only a complete verdict is accepted', () => {
   for (const answer of ['', 'finished', 'null', '{"verdict":"finished"}', '{"verdict":"finished","reason":" "}', '{"verdict":"done","reason":"x"}', 'Sure: ' + JSON.stringify(verdict)])
     assert.throws(() => parseVerdict(answer), /unusable answer/, answer);
   // A draft counts as the agent wrote it last, unless the conversation changed the task since.
-  const drafted = (changed?: boolean) => parseVerdict(JSON.stringify({ verdict: 'finished', reason: 'x', follow_ups: [{ title: 'Delete', text: 'After 90 days.', changed }] }), ['Delete\nAfter 3 days.', 'Delete\nAfter 7 days.']).followUps[0].text;
-  assert.deepEqual([drafted(), drafted(true)], ['Delete\nAfter 7 days.', 'After 90 days.']);
+  const drafted = (changed?: boolean) => parseVerdict(JSON.stringify({ verdict: 'finished', reason: 'x', follow_ups: [{ title: 'Delete', text: 'After 90 days.', changed }] }), [{ text: 'Delete\nAfter 3 days.', files: ['/tmp/old.md'] }, { text: 'Delete\nAfter 7 days.', files: ['/tmp/new.md'] }]).followUps[0];
+  assert.deepEqual([drafted().text, drafted(true).text], ['Delete\nAfter 7 days.', 'After 90 days.']); assert.deepEqual([drafted().files, drafted(true).files], [['/tmp/new.md'], ['/tmp/new.md']]);
   // Suggestions come with Finished only, one line each, and an unusable one costs no verdict.
   const follow_ups = [{ title: ' Delete\nold files ', text: 'They pile up.', important: true }, { title: 'delete old files', text: 'Again' }, { text: 'No title' }, 'x', null, { title: 'x'.repeat(201), important: 'yes' }], said = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Done.', follow_ups })).followUps;
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);
+});
+
+test('a draft gets the local files listed with it, below it or in its introduction', () => {
+  const block = (title: string) => '```\n' + title + '\nWhy.\n```', files = (...lines: string[]) => draftedTasks([{ from: 'agent', text: lines.join('\n') }]).map(({ files }) => files);
+  assert.deepEqual(files('![Before](/tmp/before.png)', block('One'), '**Attachments**', '- [spec.md](file:///tmp/a%20b/spec.md#goal): what to build', '', '![Goal: 1, 2](/tmp/goal.png "Goal")', '1. [notes](~/notes.md)', '- [site](https://example.com/x.md), [mail](mailto:a@example.com), [other](other.md), [again](/tmp/goal.png)', '', '1. Create it?', '', '[Full report](/tmp/report.md)'),
+    [['/tmp/a b/spec.md', '/tmp/goal.png', join(homedir(), 'notes.md')]]);
+  // What introduces the next draft is not listed with the one above it.
+  assert.deepEqual(files('[Report](/tmp/report.md)', '**Draft 1**, tag `a`. Attachments: [one](/tmp/one.md)', block('One'), '**Draft 2**. Attachment: [two](/tmp/two.md)', block('Two')), [['/tmp/one.md'], ['/tmp/two.md']]);
+  assert.deepEqual(files('## Task 1', block('One'), 'Attach: [one](/tmp/one.md)', '## Task 2', 'See [the page](/tmp/page.md).', block('Two'), '![Two](/tmp/two.png)'), [['/tmp/one.md'], ['/tmp/two.png']]);
+  assert.deepEqual(files('**Tag:** a', '**Attachment:** [one](/tmp/one.md)', '**Text:**', block('One'), '**Tag:** a', '**Attachment:** [two](/tmp/two.md)', '**Text:**', block('Two')), [['/tmp/one.md'], ['/tmp/two.md']]);
 });
 
 test('what the agent recommends is accepted only if the user allows it, and always with its question', () => {

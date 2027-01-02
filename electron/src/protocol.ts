@@ -9,7 +9,7 @@ import type { JudgeDetails, JudgeEntry } from '../../backend/src/judge-log.ts';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
-import type { SuggestedTask } from '../../backend/src/store.ts';
+import type { SuggestedFile, SuggestedTask } from '../../backend/src/store.ts';
 import type { Accepted, ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
@@ -50,11 +50,11 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; /** What the judge accepted for the user, oldest first. */ accepted?: Record<number, (Accepted & { at: number })[]>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, Omit<FollowUp, 'files'>[]>; /** The files those bring, by suggestion. */ suggestedFiles?: Record<number, FollowUp['files']>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; /** What the judge accepted for the user, oldest first. */ accepted?: Record<number, (Accepted & { at: number })[]>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
-export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created'>;
+export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created' | 'files'> & { files?: Omit<SuggestedFile, 'text'>[] };
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
