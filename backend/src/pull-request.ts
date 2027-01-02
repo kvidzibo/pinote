@@ -115,6 +115,12 @@ async function changes(repo: Repository): Promise<string | undefined> {
   if (status !== 200 && status !== 406) throw new NoteError(`${repo.host} answered with HTTP ${status}.`); // 406: GitHub finds it too long.
   return status === 200 ? body : undefined;
 }
+/** A diff with only the path and number of lines of each file that was deleted whole. */
+export const withoutDeleted = (diff: string): string => diff.split(/(?<=\n)(?=diff --git )/).map(file => {
+  const lines = file.trimEnd().split('\n'), start = lines.findIndex(line => line.startsWith('@@ ')), gone = lines.slice(start + 1);
+  // Only if nothing else is in it. A file with nothing but text has one hunk.
+  return start > 0 && lines[1].startsWith('deleted file mode ') && gone.every(line => /^[-\\]/.test(line)) ? `${lines[0]}\n${lines[1]}\n(${gone.filter(line => line.startsWith('-')).length} lines deleted)\n` : file;
+}).join('');
 /** Tells whether a diff is the one the judge read. */
 export const diffDigest = (diff: string): string => createHash('sha256').update(diff).digest('hex');
 

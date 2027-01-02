@@ -17,6 +17,8 @@ const LENGTHS = { short: 'at most 15 words, or for send_back as few as it takes 
 const MAX_FOLLOW_UPS = 5, MAX_REPORTED = 10, MAX_TITLE = 200, MAX_TEXT = 1000;
 /** How long a task an agent drafted may be: what a task holds, less the line that names the one it follows. */
 const MAX_DRAFT = 32_000;
+/** How much of what the agent disclosed one verdict tells, and how long each may be: a few words more than it is asked for. */
+const MAX_KNOWN = 4, MAX_KNOWN_TEXT = 200;
 /** How many answers one verdict keeps. With more questions, the user answers. */
 const MAX_ANSWERS = 10;
 /** Added if the user lets Pinote accept what agents recommend. */
@@ -90,9 +92,9 @@ export interface FollowUp { title: string; text: string; important: boolean; /**
 /** A task as the agent wrote it, with the paths of the local files listed with it. */
 export interface Draft { text: string; files: string[] }
 /** What exists already, so that the judge does not suggest it again. */
-export interface KnownTasks { open: string[]; saved: string[]; previous: Pick<SuggestedTask, 'title' | 'text' | 'ticked' | 'chosen' | 'created'>[] }
-/** `toRead`: finished, but the user still has to read a report or to choose tasks. `answers`: sent back with these, which the user lets Pinote accept. */
-export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; toRead?: true; followUps: FollowUp[]; answers?: Accepted[] }
+export interface KnownTasks { open: { title: string; tag: string | null }[]; saved: string[]; previous: Pick<SuggestedTask, 'title' | 'text' | 'ticked' | 'chosen' | 'created'>[] }
+/** `worthKnowing`: what the agent disclosed about a finished task. `toRead`: finished, but the user still has to read a report or to choose tasks. `answers`: sent back with these, which the user lets Pinote accept. */
+export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; worthKnowing?: string[]; toRead?: true; followUps: FollowUp[]; answers?: Accepted[] }
 
 /** Also without half characters, which a task cannot hold. */
 const shorten = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1).trimEnd() + '…' : text).replace(/\p{Cs}/gu, '');
@@ -103,6 +105,8 @@ function readAnswers(value: unknown): Accepted[] {
   if (answers.length > MAX_ANSWERS || answers.some(item => Object.values(item).some(text => !text || text.length > MAX_TEXT || /\p{Cs}/u.test(text)))) throw new Error('Unusable answers');
   return answers;
 }
+/** What the user should know. Like a follow-up, an unusable one costs no verdict. */
+const readKnown = (value: unknown) => (Array.isArray(value) ? value : []).map(item => shorten(clean(line(item)), MAX_KNOWN_TEXT)).filter(Boolean).slice(0, MAX_KNOWN);
 /** Those that can become a task. An unusable one costs no verdict. */
 function readFollowUps(value: unknown, drafts: Draft[], most: number): FollowUp[] {
   return (Array.isArray(value) ? value : []).map(item => {
@@ -129,18 +133,19 @@ export const sameTitle = (a: string, b: string) => caseFold(shownTitle(a)) === c
 /** `drafts`: tasks the agent wrote, which are suggested as they are. `accepts`: the user lets Pinote accept what the agent recommends. */
 export function parseVerdict(answer: string, drafts: Draft[] = [], accepts = false): Verdict {
   try {
-    const { verdict, reason, to_read, follow_ups, answers } = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')), why = typeof reason === 'string' ? reason.trim() : '';
+    const { verdict, reason, to_read, worth_knowing, follow_ups, answers } = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')), why = typeof reason === 'string' ? reason.trim() : '';
     if (['finished', 'send_back', 'needs_user'].includes(verdict) && why) {
       const toRead = verdict === 'finished' && to_read !== false; // Without a clear no, the user looks at it before anything is closed.
+      const worthKnowing = verdict === 'finished' ? readKnown(worth_knowing) : [];
       const accepted = accepts && verdict === 'send_back' ? readAnswers(answers) : [];
-      return { verdict, reason: shorten(why, MAX_REASON), ...(toRead && { toRead }), ...(accepted.length && { answers: accepted }), followUps: verdict === 'finished' ? readFollowUps(follow_ups, drafts, toRead ? MAX_REPORTED : MAX_FOLLOW_UPS) : [] };
+      return { verdict, reason: shorten(why, MAX_REASON), ...(worthKnowing.length && { worthKnowing }), ...(toRead && { toRead }), ...(accepted.length && { answers: accepted }), followUps: verdict === 'finished' ? readFollowUps(follow_ups, drafts, toRead ? MAX_REPORTED : MAX_FOLLOW_UPS) : [] };
     }
   } catch { /* Its message can quote the answer. */ }
   throw new NoteError('The judge model gave an unusable answer.');
 }
 
 /** Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
-export async function judge(model: string, { task, specs, fields, work, tasks, runs }: { task: string; specs?: Spec[]; fields: Record<string, unknown>; work: Work; tasks?: KnownTasks; runs: Run[] },
+export async function judge(model: string, { task, tag, specs, fields, work, accepted, tasks, runs }: { task: string; tag?: string | null; specs?: Spec[]; fields: Record<string, unknown>; work: Work; /** What Pinote accepted for the user before. */ accepted?: Accepted[]; tasks?: KnownTasks; runs: Run[] },
   { length, accepts, ...options }: { thinking?: string; extension?: string; record?: AskRecord; length?: ReasonLength; accepts?: boolean } = {}): Promise<Verdict & { usd: number | null; thinking: string }> {
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
@@ -149,7 +154,7 @@ export async function judge(model: string, { task, specs, fields, work, tasks, r
   // What was cut off its last reply could take a recommendation back or call it dangerous.
   accepts &&= sent.at(-1)?.text === messages.at(-1)?.text;
   let answer: Awaited<ReturnType<typeof askPriced>>;
-  try { answer = await askPriced(model, prompt(length, accepts), jsonStringify({ task, ...(specs?.length && { specs }), fields, work, ...(tasks?.open.length && { open_tasks: tasks.open }), ...(tasks?.saved.length && { saved_follow_ups: tasks.saved }),
+  try { answer = await askPriced(model, prompt(length, accepts), jsonStringify({ task, ...(tag && { tag }), ...(specs?.length && { specs }), fields, work, ...(accepted?.length && { accepted_answers: accepted }), ...(tasks?.open.length && { open_tasks: tasks.open }), ...(tasks?.saved.length && { saved_follow_ups: tasks.saved }),
     ...(tasks?.previous.length && { previous_follow_ups: tasks.previous.map(({ title, text, ticked, chosen, created }) => ({ title, text: shorten(text, MAX_TEXT), ticked, chosen_by: chosen ? 'person' : 'judge', ...(created !== null && { created: true }) })) }), conversation: sent }), { timeout: 90_000, maxTokens: 1500, ...options }); }
   catch (error) {
     if ((error as Error).name === 'AbortError') throw error;

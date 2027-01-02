@@ -11,7 +11,7 @@ import { imageHashes, MARKDOWN } from './images.ts';
 import { fileProblem, MISSING, NOT_ATTACHED, type ListedFile } from './listed-files.ts';
 import { judge, sameTitle, type FollowUp, type KnownTasks, type ReasonLength, type Spec, type Work } from './judge.ts';
 import type { Source } from './preview.ts';
-import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
+import { diffDigest, mergePull, readPull, withoutDeleted, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note, type SuggestedFile, type SuggestedTask } from './store.ts';
 
@@ -20,7 +20,7 @@ export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; ch
 /** `content` names the task text and fields that are judged. `merges`: Pinote may merge what is approved now; nothing else can be merged later. `links`: the follow-ups it suggests become a chain when they are created. */
 export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; length?: ReasonLength; links?: true; /** The user lets Pinote accept what the agent recommends. */ accepts?: true; prs: JudgedPR[] }
 /** `followUps`: the tasks it suggests. Nothing is saved when the task changed or its agent went on meanwhile, a pull request was `moved` from its judged commit or state, or with a `failure`, whose text is safe to log. */
-export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; reason?: string; model?: string | null; thinking?: string | null; usd?: number | null; followUps?: Pick<SuggestedTask, 'id' | 'title' | 'ticked'>[]; moved?: true; failure?: string; retryAt?: number };
+export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; reason?: string; model?: string | null; thinking?: string | null; usd?: number | null; followUps?: Pick<SuggestedTask, 'id' | 'title' | 'ticked'>[]; worthKnowing?: string[]; moved?: true; failure?: string; retryAt?: number };
 /** How a judgement goes. `checked`: what the app itself found, before the model is asked. */
 export type JudgeProgress = AskProgress & { checked?: Required<Pick<JudgeStep, 'prs' | 'worktrees'>> };
 /** Merges one pull request of a task the judge found finished, at the commit it judged. */
@@ -200,10 +200,10 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
   return found;
 }
 
-/** What the judge must not suggest again. Of a tag with very many tasks, it only gets the newest. */
-function knownTasks(store: Store, { id, tag }: Note, runs: { started: number; finished: number }[]): KnownTasks {
+/** What the judge must not suggest again. Of very many tasks, it only gets the newest. */
+function knownTasks(store: Store, { id }: Note, runs: { started: number; finished: number }[]): KnownTasks {
   const saved = store.outcome(id, Date.now(), runs.map(({ started, finished }) => [started, finished])).followUps;
-  return { open: store.open_notes(tag).filter(note => note.id !== id && note.tag === tag && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title }) => title), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
+  return { open: store.open_notes(null).filter(note => note.id !== id && !saved.some(task => task.id === Number(note.id))).slice(-300).map(({ title, tag }) => ({ title, tag })), saved: saved.map(({ title }) => title), previous: store.suggestions(id) };
 }
 /** What the agent listed with a draft, within the limits of `add`. It is read before anything is saved, and a file that cannot be used costs nothing else.
  * `copy`: what an earlier verdict stored of one that is gone since. */
@@ -258,15 +258,16 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, tasks, links); } finally { store.close(); } };
     const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content, verdict.verdict === 'finished' ? suggest : undefined);
     if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts${filesNote(suggested.flatMap(({ files = [] }) => files))}.`);
-    return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
+    return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(verdict.worthKnowing && { worthKnowing: verdict.worthKnowing }), ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
   };
   try {
-    const pulls: (JudgedPR & { now?: PullRequest })[] = []; let size = 0;
+    const pulls: (JudgedPR & { now?: PullRequest; /** What the judge gets of its diff. */ read?: string })[] = []; let size = 0;
     // One after the other, so that many long ones are not all kept.
     for (const pr of prs) {
       const now = pr.state === 'open' ? await readPull(pr.url) : undefined;
       if (pr.state === 'open' && (now?.state !== 'open' || now.head !== pr.head)) return { changed: false, moved: true };
-      pulls.push({ ...pr, now }); size += now ? now.description.length + (now.diff?.length ?? Infinity) : 0;
+      const read = now?.diff === undefined ? undefined : withoutDeleted(now.diff);
+      pulls.push({ ...pr, now, read }); size += now ? now.description.length + (read?.length ?? Infinity) : 0;
       if (size > MAX_READ) break;
     }
     const found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, MAX_READ - size) }));
@@ -278,10 +279,11 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     }
     const { runs } = LocalStore.settledRuns(database, id), tasks = read((store, note) => knownTasks(store, note, runs));
     if (!tasks) return { changed: false };
-    const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
+    const work: Work = { pull_requests: pulls.map(({ url, state, checks, now, read }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: read }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
-    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
-    const known = [...tasks.open, ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
+    const verdict = await judge(model, { task: found.note.text, tag: found.note.tag, specs: found.specs, fields: found.note.agent_notes, work, accepted: LocalStore.accepted(database)[id]?.map(({ question, answer }) => ({ question, answer })), tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
+    // The same title under another tag can be another task: the judge was told of those.
+    const known = [...tasks.open.filter(({ tag }) => tag === found.note.tag).map(({ title }) => title), ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
     return await save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;

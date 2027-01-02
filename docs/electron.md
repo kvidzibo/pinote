@@ -1229,10 +1229,11 @@ The model has no tools and changes nothing itself. It receives what a [summary m
 receives, plus:
 
 - the agent's last reply whole, up to 24,000 characters,
-- the title, description and whole diff of each open PR,
+- the title, description and whole diff of each open PR; of a file that was deleted whole, only its path and number of lines,
 - the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md`,
 - the state of the task's PRs and worktrees,
-- the titles of up to 300 open tasks with the same tag and of follow-ups the agent saved, and what the judge suggested before with your choices.
+- the questions Pinote [accepted for you](#accept-suggestions) on this task, with the answers, which count as yours,
+- the titles and tags of up to 300 open tasks, the newest of all tags, and the titles of follow-ups the agent saved, and what the judge suggested before with your choices.
 
 Named files are read from the tag's folder when the judge decides; changing them later doesn't change the verdict.
 A name with spaces must stand alone in quotes or backticks. Links that lead out of the folder are left out. Of a
@@ -1257,6 +1258,15 @@ When it decides:
   three times. The [judge log](#judge-log) and the desktop's `app.log` say what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked. So are
   the steps in the judge log.
+
+#### Worth knowing
+
+With **Finished**, the judge also lists what the agent disclosed and you should know: departures from the task, known defects,
+side effects and steps only you can do, such as restarting a server after the merge. These are at most four short lines,
+or none. They never change the verdict.
+
+**Worth knowing** stands below the judge's reason on the task's page, in the [Archive](#archive) and in the
+[judge log](#judge-log). Needs Pinote 0.140.0+ with an external backend.
 
 #### What Pinote may do
 
@@ -1307,7 +1317,8 @@ When an agent stops with a question and recommends an answer, Pinote says yes fo
 - comes without a recommendation, or needs something only you know or can do,
 - is about running evals, also free ones,
 - is about something the agent calls dangerous or risky, or says cannot be undone,
-- is one you wanted to decide, or is about a plan, mockup or report you asked to see.
+- is one you wanted to decide, or is about a plan, mockup or report you asked to see,
+- has a recommended answer that leaves out, replaces or weakens something the task asks for.
 
 So does a task whose agent's last reply is too long for the judge to read whole.
 
@@ -1397,7 +1408,7 @@ one, and **Settings → Editor** can add a toolbar button.
   **Marked Done** or **Outdated**.
 - **Show details** lists the steps with their times: when the agent stopped, what Pinote found out about its PRs and
   worktrees, what the judge got, thought and answered, and what Pinote did then.
-- **Instructions**, **Task**, **Saved fields**, **PRs and worktrees**, **Other tasks** and **Messages** are exactly what the judge got. So
+- **Instructions**, **Task**, **Saved fields**, **PRs and worktrees**, **Other tasks**, **Accepted for you** and **Messages** are exactly what the judge got. So
   the messages are without tool calls and progress notes, long ones are cut and old ones may be missing.
 - The search covers tasks, tags, reasons and outcomes, not the texts the judge got. The list next to it shows one verdict only.
 - The gear leads to the judge model.
