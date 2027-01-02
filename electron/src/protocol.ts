@@ -55,7 +55,8 @@ export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFini
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
 export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created'>;
-export type ChangesRequest = Target & { run: string; message: string };
+/** `asked`: when the judge left the question to the user that this answers. */
+export type ChangesRequest = Target & { run: string; message: string; asked?: number };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
 // Saved actions include the original tag and configured folder; directory may be a native pick.

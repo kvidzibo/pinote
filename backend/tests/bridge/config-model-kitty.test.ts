@@ -170,7 +170,8 @@ test('changes to a task the judge completed, and answers, resume its closed sess
     const content = store(s => { const { tag, text, agent_notes } = s.get(id); return judgedContent({ started: s.last_start(id), tag, text, agent_notes }); });
     LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: asks ? 'needs_user' : 'finished', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, content);
     if (!asks) assert.ok(LocalStore.finish(paths.database, Number(id), run, content, [], () => store(s => s.transition(id, 'done'))));
-    const { result } = await respond({ protocol: 1, operation: 'request_changes', params: { id: Number(id), revision: store(s => s.get(id)).updated_at, run, message: 'Fix it', command: ['pi'], launchModel: 'x/large', piLaunch: true } }, paths);
+    const { result, error } = await respond({ protocol: 1, operation: 'request_changes', params: { id: Number(id), revision: store(s => s.get(id)).updated_at, run, ...(asks && { asked: LocalStore.verdicts(paths.database)[Number(id)].at }), message: 'Fix it', command: ['pi'], launchModel: 'x/large', piLaunch: true } }, paths);
+    assert.equal(error, undefined);
     const args = tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1);
     return { result, command: args.slice(args.indexOf('/bin/sh') + 4), launch: JSON.parse(args.find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)) };
   };

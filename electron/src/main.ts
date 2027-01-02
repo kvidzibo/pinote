@@ -649,7 +649,7 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { created: string; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { created: string; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; sent?: true; settled: number }>();
   /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart. */
   const launchSelection = (task: number, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
     const { kittyStartCommand, launchModel, launchThinking, launchJudge } = saved, own = saved.taskLaunch?.[task];
@@ -682,12 +682,12 @@ async function boot() {
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
-    const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
+    const { notes, tags, lostSessions, questions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id], { resume: asked, sent } = questions?.[id] ?? {};
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
     return { created: note.created_at, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
-      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : []), ...(asked ? [asked] : [])], lost, sent };
   };
   const validAlerts = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id));
   const releaseAlerts = async (id: number, alerts: string[]) => {
@@ -1201,8 +1201,8 @@ async function boot() {
         const wake = (id as { wake?: unknown }).wake;
         if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
-          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert starts a turn.
-          ...(resume === settled.lost && !wake && !await waitingAlert(task) && { prompt: 'continue' }),
+          // Work stopped when this Pi closed: offer to go on, unless a released watcher alert or an answer starts a turn.
+          ...(resume === settled.lost && !wake && !settled.sent && !await waitingAlert(task) && { prompt: 'continue' }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
         if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);

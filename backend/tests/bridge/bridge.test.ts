@@ -517,10 +517,10 @@ test('an answer to what the judge left to the user goes to its session once, and
     LocalStore.recordVerdict(paths.database, number, run, { verdict: 'needs_user', reason: 'Which machine?', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: store.get(id).text, agent_notes: {} }));
   };
   const question = async () => (await call('snapshot', { view: 'active' })).questions?.[number], waits = () => LocalStore.requestedChanges(paths.database, file, number);
-  const answer = (run: string, change = {}) => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run, message: 'Staging', command: ['pi'], ...change }), paths);
+  const answer = (run: string, change = {}) => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run, asked: LocalStore.verdicts(paths.database)[number].at, message: 'Staging', command: ['pi'], ...change }), paths);
   const now = Date.now() - 10_000; asks('one', now); assert.deepEqual(await question(), { run: 'one', session: 'open' });
   // The task changed, or its session is on another one.
-  assert.match((await answer('one', { revision: '2026-01-01T00:00:00+00:00' })).error.message, /changed elsewhere/); assert.equal((await answer('none')).error.code, 'conflict');
+  assert.match((await answer('one', { revision: '2026-01-01T00:00:00+00:00' })).error.message, /changed elsewhere/); assert.equal((await answer('none')).error.code, 'conflict'); assert.equal((await answer('one', { asked: 1 })).error.code, 'conflict', 'Another question about the same stop');
   LocalStore.openTask(paths.database, session, file, Number(other)); assert.equal((await question()).session, 'busy'); assert.match((await answer('one')).error.message, new RegExp(`works on task #${other} now`));
   LocalStore.openTask(paths.database, session, file, number); assert.equal(waits(), undefined);
   assert.deepEqual((await answer('one')).result, { changed: true, id: number, session: 'open', answer: true }); assert.equal(store.get(id).state, 'in_progress');
@@ -530,6 +530,7 @@ test('an answer to what the judge left to the user goes to its session once, and
   assert.notEqual(db.prepare('SELECT started FROM requested_changes').get()!.started, store.last_start(id));
   // It counts as the user's input, and the agent goes on.
   assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file)); assert.equal((await question()).sent, true, 'Until it does');
+  db.exec('UPDATE requested_changes SET taken=NULL'); asks('between', Date.now() + 500); assert.deepEqual(await question(), { run: 'between', session: 'open', replaces: true }, 'Another session went on without it'); assert.ok(LocalStore.takeChanges(paths.database, number, file));
   asks('two', Date.now() + 1000); assert.deepEqual(await question(), { run: 'two', session: 'open' });
   // The question was about another text.
   const { text, updated_at } = store.get(id); store.edit(id, 'Edited', { expected_updated_at: updated_at }); assert.equal(await question(), undefined); assert.equal((await answer('two')).error.code, 'conflict');

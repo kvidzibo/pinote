@@ -99,7 +99,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'accepts', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
   if (op === 'judge_try' && Object.hasOwn(p, 'tasks')) allowed = [...allowed, 'tasks'];
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review', 'early'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking', 'asked'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
@@ -126,6 +126,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'asked') { if (!Number.isSafeInteger(v) || Number(v) < 1) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
     else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'early' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'length') { if (v !== 'short' && v !== 'medium') invalid(); }
@@ -222,6 +223,7 @@ async function startChained(store: Store, p: Record<string, any>) {
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
   const id = BigInt(p.id), [{ tag, text: saved, agent_notes }, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
   if (found.at !== undefined && !((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
+  if (found.asked !== p.asked) conflict(); // A stop can be judged again, with another question.
   if (found.content !== undefined && found.content !== judgedContent({ started: store.last_start(id), tag, text: saved, agent_notes })) conflict(); // The question was about another text or start.
   const { state, session, file, question } = found, answers = question !== undefined, text = p.message.replace(/\r\n?/g, '\n');
   const prompt = answers ? answerMessage(p.id, text, question) : changesMessage(p.id, text); // Only for a new session.
@@ -234,6 +236,7 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
   }
   if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError(`Its Pi session is gone, and a new one takes at most ${answers ? '2,700' : '3,800'} characters without control characters.`);
   const uncertain = (error: unknown) => error instanceof BridgeError && error.code === 'unknown';
+  const replaces = LocalStore.changesWait(database, p.id); // Before the tasks are locked.
   let undo: (() => void) | undefined;
   await store.reopen(id, p.revision, found.at === undefined ? 'in_progress' : 'done', async note => {
     undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id), answers);
@@ -241,6 +244,7 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
   }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
+  if (replaces) log('warning', `Task ${p.id}: replaced text that its Pi session had not taken.`);
   return { changed: true, id: p.id, session: state, ...(answers && { answer: true }), ...(state === 'closed' && { resumed: session }) };
 }
 

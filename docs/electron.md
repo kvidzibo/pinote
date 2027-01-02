@@ -1275,6 +1275,7 @@ or in a terminal: its page shows the text again once the task is back in the lis
 - **Resume session** opens a closed session without sending anything.
 - If nothing can be sent, the page says why and keeps your text. That is so while the session works on another
   task, when the tag has no folder, or when the task changed meanwhile.
+- One question takes one answer. An answer to a later question replaces one that its session never took, and the line below the text says so.
 - An answer counts as your input, as if you had typed it in Pi: the judge waits until the agent stops again.
 
 Requires pi-note 0.168.0+ in the task's session and, with an external backend, Pinote 0.139.0+. An older pi-note does

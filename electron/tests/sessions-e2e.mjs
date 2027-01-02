@@ -202,7 +202,10 @@ try {
     await box.press('Control+Enter'); await asked.waitFor({state:'detached'});
     assert.deepEqual(LocalStore.requestedChanges(database,file,judged.id),{task:judged.id,text:'Take blue',answer:true});
     await selectTaskAction(page,judged.id,'Open task'); await line.filter({hasText:'Your answer waits until its Pi session takes it'}).waitFor(); assert.equal(await bar('Answer').count(),0,'Not twice'); await shot('answer-sent');
-    await until(async()=>LocalStore.takeChanges(database,judged.id,file),'The session takes it'); await openIn(undefined);
+    // Closed before it took the answer, it is resumed with an empty editor: text there would hold the answer up.
+    await openIn(undefined); await writeFile(kittyLog,''); await bar('Resume session').click(); await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The session is resumed');
+    assert.doesNotMatch((await readFile(kittyLog,'utf8')),/draft/); await page.waitForTimeout(300); if (!await asked.count()) await selectTaskAction(page,judged.id,'Open task');
+    await until(async()=>LocalStore.takeChanges(database,judged.id,file),'The session takes it');
     // The runs below ended before the answer.
     { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.exec('DELETE FROM task_input'); db.close(); }
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await icon.waitFor();

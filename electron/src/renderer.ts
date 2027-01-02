@@ -4098,10 +4098,10 @@ async function openCreated(id: number): Promise<unknown> {
   return openById(id, scheduled?.notes.some(note => note.id === id) ? 'scheduled' : 'done');
 }
 /** Sends the user's text to the Pi session of a task the judge found finished, or has a question about. `failure` says why not, beside the text: only an unknown outcome needs the notice. */
-async function sendToSession(task: Task, run: string, message: string): Promise<{ result: Operations['request_changes']['result'] | null; failure?: string }> {
+async function sendToSession(task: Task, run: string, message: string, asked?: number): Promise<{ result: Operations['request_changes']['result'] | null; failure?: string }> {
   let failure: string | undefined;
   const result = await submit(true, async (): Promise<Result<Operations['request_changes']['result'] | null>> => {
-    const answer = await api.requestChanges({ ...target(task), run, message });
+    const answer = await api.requestChanges({ ...target(task), run, message, ...(asked !== undefined && { asked }) });
     if (answer.ok || answer.error.code === 'unknown') return answer;
     failure = answer.error.message; return { protocol: 1, ok: true, result: null };
   });
@@ -4109,23 +4109,25 @@ async function sendToSession(task: Task, run: string, message: string): Promise<
   return { result, failure };
 }
 /** The same from the task's page, which closes once it is sent. */
-async function replyToSession(task: Task, run: string, message: string): Promise<{ sent: boolean; failure?: string }> {
+async function replyToSession(task: Task, run: string, message: string, asked?: number): Promise<{ sent: boolean; failure?: string }> {
   if (busyTasks.has(task.id)) return { sent: false };
   const review = layers.find(l => l.kind === 'review' && l.taskId === task.id), restoreFocus = holdRowFocus(task.id);
   setBusy([task.id], true);
   try {
-    const { result, failure } = await sendToSession(task, run, message);
+    const { result, failure } = await sendToSession(task, run, message, asked);
     if (!result) return { sent: false, failure };
     review?.close(); await refreshAfterWrite(); showSaved(task.id);
     return { sent: true };
   } finally { setBusy([task.id], false); restoreFocus(); }
 }
 /** What the judge left to the user and can be answered here: its reason, and the session the answer goes to. */
-function openQuestion(task: Pick<Task, 'id'>): OpenQuestion & { reason: string } | undefined {
+function openQuestion(task: Pick<Task, 'id'>): OpenQuestion & { reason: string; at: number } | undefined {
   const asked = active?.questions?.[task.id], judged = active?.verdicts?.[task.id];
-  return asked && judged?.verdict === 'needs_user' && !judged.outdated ? { ...asked, reason: judged.reason } : undefined;
+  return asked && judged?.verdict === 'needs_user' && !judged.outdated ? { ...asked, reason: judged.reason, at: judged.at } : undefined;
 }
 const answerGoes: Record<OpenQuestion['session'], string> = { open: 'Sends this to its Pi session', closed: 'Resumes its Pi session in Kitty and sends this', gone: 'Starts a new Pi session with this, as its own is gone', busy: 'Its Pi session works on another task now. Send this once that session is free or closed' };
+/** Names the verdict that unsent text is about. */
+const draftAbout = ({ run, reason }: { run: string; reason: string }) => Array.from(run + reason).reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
 /** The changes a finished task needs, or the answer to what the judge left to the user, written under the report. Unsent text stays in the state. */
 function reviewReply(id: number, redraw: (task: Task) => void) {
   const box = el('div', undefined, 'review-reply'), text = el('textarea');
@@ -4141,7 +4143,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   let changed = false;
   /** What the text is about. An answer that was sent waits for its session, so there is nothing to answer. */
   const subject = () => { const asked = openQuestion(task); return judgedComplete(task) ?? (asked?.sent ? undefined : asked); };
-  const about = () => { const found = subject(); return Array.from(found ? found.run + found.reason : '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0); };
+  const about = () => { const found = subject(); return found ? draftAbout(found) : 0; };
   const blocked = () => {
     const kept = draft();
     return readonly || busyTasks.has(id) || closedEdits.has(id) || !subject() || answers && openQuestion(task)?.session === 'busy' || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
@@ -4151,7 +4153,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (control) control.disabled = blocked();
     const asked = answers ? openQuestion(task) : undefined, note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
       : !subject() ? 'Cannot be sent now, as nothing waits for your text · draft is kept'
-      : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + ' · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
+      : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + (asked.replaces ? ', instead of your earlier answer that was never taken' : '') + ' · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
     if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {
@@ -4167,7 +4169,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     const found = subject();
     if (!shown || !found || blocked()) return;
     failed.hidden = true;
-    const sending = replyToSession(task, found.run, text.value); sync();
+    const sending = replyToSession(task, found.run, text.value, answers ? openQuestion(task)?.at : undefined); sync();
     const { sent, failure } = await sending;
     if (sent) { forget(); return; }
     if (failure) { failed.textContent = `Not sent: ${failure} Your text is kept.`; failed.hidden = false; }
@@ -8650,7 +8652,7 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   const box = el('div', undefined, 'judge-reply'), text = el('textarea'), hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'), actions = el('div', undefined, 'judge-actions');
   const forget = () => { if (state.replies?.[task.id]) { delete state.replies[task.id]; saveSoon(); } };
   text.rows = 3; text.maxLength = 65536; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Requested changes');
-  const kept = state.replies?.[task.id]; if (kept?.action === 'changes') text.value = kept.text;
+  const kept = state.replies?.[task.id]; if (kept?.action === 'changes' && [CHANGES, draftAbout(done)].includes(kept.about)) text.value = kept.text;
   hint.id = `changes-hint-${task.id}`; text.setAttribute('aria-describedby', hint.id); failed.setAttribute('role', 'alert'); failed.hidden = true;
   const submitChanges = async () => {
     if (send.disabled) return;

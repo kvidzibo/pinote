@@ -91,8 +91,8 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
  * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. `sent`: what its session took. `runs`: when its agent worked, from start to end. */
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
-/** Where an answer to a "Needs you" of the judge goes: the run it is about, and its session as for FinishedTask, with its ID in `resume` if it is closed. `sent`: an answer was sent, and the agent has not gone on yet. */
-export type OpenQuestion = { run: string; session: FinishedTask['session']; resume?: string; sent?: true };
+/** Where an answer to a "Needs you" of the judge goes: the run it is about, and its session as for FinishedTask, with its ID in `resume` if it is closed. `sent`: an answer was sent, and the agent has not gone on yet. `replaces`: one to an earlier question still waits, which another one replaces. */
+export type OpenQuestion = { run: string; session: FinishedTask['session']; resume?: string; sent?: true; replaces?: true };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
 export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'suggested' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'created' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks: always, since the judge suggests them to the user. */ asks?: true; /** Follow-up tasks the judge suggested, as it ticked them, or those created from them. */ tasks?: { title: string; id?: number; ticked?: true }[]; /** Its session is compacted first, for this reason. */ compacts?: string; /** What it was told about its questions. */ answers?: Accepted[];
@@ -478,15 +478,15 @@ export class LocalStore {
     try { return new Map(LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.verdict='needs_user' AND v.task_id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...started.keys()])).flatMap((row): [number, OpenQuestion][] => {
       const task = Number(row.task_id); if (plainContent(row.content) !== started.get(task)) return [];
       const { state, session } = LocalStore.freeSession(db, task, String(row.file));
-      return [[task, { run: String(row.run), session: state, ...(state === 'closed' && { resume: session }), ...(LocalStore.textSent(database, task, Number(row.stopped)) && { sent: true }) }]];
+      return [[task, { run: String(row.run), session: state, ...(state === 'closed' && { resume: session }), ...(LocalStore.textSent(database, task, Number(row.stopped)) ? { sent: true } : LocalStore.changesWait(database, task) && { replaces: true }) }]];
     }), 'verdict_acts')); }
     catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
   }
-  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. Without a time, it is still in progress: as Agent complete, or with a `question`, why the judge left it to the user, about the task with that `content`. */
-  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at?: number; question?: string; content?: string; sent?: boolean } | undefined {
+  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. Without a time, it is still in progress: as Agent complete, or with a `question`, why the judge left it to the user when it was `asked`, about the task with that `content`. */
+  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at?: number; question?: string; asked?: number; content?: string; sent?: boolean } | undefined {
     return LocalStore.judged(database, db => {
       const asked = db.prepare(openVerdict(db) + " AND v.run=? AND v.task_id=? AND v.verdict='needs_user'").get(run, task);
-      if (asked) return { ...LocalStore.freeSession(db, task, String(asked.file)), file: String(asked.file), question: String(asked.reason), content: plainContent(asked.content), sent: LocalStore.textSent(database, task, Number(asked.stopped)) };
+      if (asked) return { ...LocalStore.freeSession(db, task, String(asked.file)), file: String(asked.file), question: String(asked.reason), asked: Number(asked.at), content: plainContent(asked.content), sent: LocalStore.textSent(database, task, Number(asked.stopped)) };
       const row = db.prepare('SELECT r.file,a.done FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=?)').get(run, task) ??
         db.prepare(openVerdict(db) + ' AND v.run=? AND v.task_id=?').all(run, task).find(row => row.complete && !row.answered);
       return row && { ...LocalStore.freeSession(db, task, String(row.file)), file: String(row.file), ...(row.done !== undefined && { at: Number(row.done) }) };
