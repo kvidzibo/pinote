@@ -466,7 +466,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         ['open','busy','closed','gone'].includes(String(done.session)) &&
         [done.followUps, done.next].every(tasks => list(tasks, outcomeTask))))) return false;
     if (result.questions !== undefined && (!record(result.questions) || !Object.entries(result.questions).every(([key, asked]) => id(Number(key)) && String(Number(key)) === key &&
-      shaped(asked, { run: v => str(v, 128), session: v => ['open','busy','closed','gone'].includes(String(v)), sent: maybe(v => v === true) })))) return false;
+      shaped(asked, { run: v => str(v, 128), session: v => ['open','busy','closed','gone'].includes(String(v)), resume: maybe(session), sent: maybe(v => v === true) })))) return false;
     if (result.followUps !== undefined && (!record(result.followUps) || !Object.entries(result.followUps).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, outcomeTask)))) return false;
     if (result.accepted !== undefined && (!record(result.accepted) || !Object.entries(result.accepted).every(([key, answers]) => id(Number(key)) && String(Number(key)) === key && list(answers, answer => shaped(answer, { at: count, ...acceptedAnswer }))))) return false;
     if (result.suggested !== undefined && (!record(result.suggested) || !Object.entries(result.suggested).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, task =>

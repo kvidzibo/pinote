@@ -491,6 +491,13 @@ try {
     await details.waitFor({state:'detached'}); await row(review).waitFor({state:'detached'});
     assert.deepEqual(LocalStore.requestedChanges(database,open.file),{task:review,text:'Also verify macOS'});
     await untilInPage(page,async id=>!(await window.pinote.loadState()).replies?.[id],review,'Sent changes leave no draft');
+    // Unsent text outlives a completion elsewhere, and a task it cannot be sent for.
+    const note = command => assert.equal(spawnSync(resolve('../backend/bin/note'),['--no-notify',command,String(review)],{env}).status,0);
+    await finish({...work,id:'review-draft',started:Date.now()-2000},'macOS works.'); await row(review).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Request changes',exact:true}).click(); await changes.fill('And Windows'); await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+    note('done'); await row(review).waitFor({state:'detached'}); note('restore'); await filter('all'); await row(review).waitFor(); await selectTaskAction(page,review,'Open task');
+    await details.getByText('Cannot be sent now, as nothing waits for your text · draft is kept',{exact:true}).waitFor(); const unsent = details.locator('.review-reply textarea');
+    assert.equal(await unsent.inputValue(),'And Windows'); await details.getByRole('button',{name:/^Start/}).first().waitFor(); await unsent.fill(''); await page.keyboard.press('Escape'); await details.waitFor({state:'detached'}); note('start'); await filter('review');
     // Accepting completes the task. Undo starts it again, with its report.
     await finish({...work,id:'review-again',started:Date.now()-1000},'macOS is verified too.');
     await row(review).locator('.agent-status').click();

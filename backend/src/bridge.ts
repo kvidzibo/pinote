@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { LocalStore } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../pi/extension/local-store.ts';
 import { accountUsage, claudeUsage } from './usage.ts';
 import { commandHistory } from './command-history.ts';
 import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
@@ -220,11 +220,12 @@ async function startChained(store: Store, p: Record<string, any>) {
 /** Reopens a task the judge completed, or goes on with one that is Agent complete or left to the user with a question, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
  * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
-  const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
+  const id = BigInt(p.id), [{ tag, text: saved, agent_notes }, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
   if (found.at !== undefined && !((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
+  if (found.content !== undefined && found.content !== judgedContent({ started: store.last_start(id), tag, text: saved, agent_notes })) conflict(); // The question was about another text or start.
   const { state, session, file, question } = found, answers = question !== undefined, text = p.message.replace(/\r\n?/g, '\n');
   const prompt = answers ? answerMessage(p.id, text, question) : changesMessage(p.id, text); // Only for a new session.
-  if (found.sent) throw new NoteError('Your earlier answer still waits for its Pi session.');
+  if (found.sent) throw new NoteError('You sent an answer already, and its agent has yet to go on.');
   if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
   if (state !== 'open') {

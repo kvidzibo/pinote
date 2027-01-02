@@ -110,7 +110,8 @@ try {
   await going.getByRole('button',{name:'Messages · 2',exact:true}).click();
   assert.deepEqual(await going.locator('.judge-message').allTextContents(),['Yougo','AgentThe bar is in the list.']); await going.getByText(/^As the judge got them: without tool calls/).waitFor();
   await allow('think-more'); await until(async()=>/says that it is there\.$/.test(await going.locator('.judge-thought').textContent()),'More of it, with the messages still open'); await shot('judge-log-live');
-  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await until(async()=>(await groups())[0]==='Today · 4','It moved to today');
+  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await going.getByText('The bar is there and nothing is left.',{exact:true}).first().waitFor();
+  const raw = going.getByRole('button',{name:'Raw answer',exact:true}), json = going.getByText('"verdict":"finished"'); assert.equal(await json.count(),0); await raw.click(); await json.waitFor(); await raw.click(); await json.waitFor({state:'hidden'}); await until(async()=>(await groups())[0]==='Today · 4','It moved to today');
   assert.match(await going.locator('footer').textContent(),/^Pi session 0199f3c2-7d1e-7a40 · 2,310 tokens in, 142 out · \$0\.015$/); assert.equal(await going.locator('.judge-message').count(),2,'What was open stays open');
   await going.getByText('Pinote marked the task Done').waitFor(); await shot('judge-log-done');
   // It completed the task, so what it ticked is a task now.

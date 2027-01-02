@@ -26,7 +26,7 @@ export class ReminderModel {
       store.connection.exec('BEGIN DEFERRED');
       const notes = view === 'active' ? store.notes() : view === 'archive' ? store.archived_notes() : store.scheduled_notes();
       const lost = view === 'active' ? LocalStore.lostSessions(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => n.id)) : {};
-      const openTasks = view === 'active' ? [...LocalStore.openTasks(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => Number(n.id)))] : [];
+      const openTasks = view === 'active' ? [...LocalStore.openTasks(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => Number(n.id)))].flatMap(([id, count]) => Array<number>(count).fill(id)) : [];
       const work = LocalStore.taskRuns(this.paths.database), taskRuns: typeof work = {}, unsummarized: Record<string, number> = {};
       for (const n of notes) if (work[String(n.id)]) taskRuns[String(n.id)] = work[String(n.id)];
       // Unless the user completed it again since.
@@ -48,7 +48,7 @@ export class ReminderModel {
       const followUps = view === 'archive' ? Object.fromEntries([...store.created_follow_ups()].filter(([id]) => !finishedTasks[id] && notes.some(n => Number(n.id) === id))) : {};
       const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
       const verdicts = Object.fromEntries(notes.flatMap(n => n.state === 'in_progress' && judged[String(n.id)] ? [[String(n.id), judged[String(n.id)]]] : []));
-      const questions = Object.fromEntries(LocalStore.questions(this.paths.database, Object.entries(verdicts).flatMap(([id, { verdict, outdated }]) => verdict === 'needs_user' && !outdated ? [Number(id)] : [])));
+      const questions = Object.fromEntries(started ? LocalStore.questions(this.paths.database, new Map([...started].filter(([id]) => verdicts[String(id)]?.verdict === 'needs_user' && !verdicts[String(id)].outdated))) : []);
       const answers = view === 'scheduled' ? {} : LocalStore.accepted(this.paths.database), accepted = Object.fromEntries(notes.flatMap(n => answers[String(n.id)] ? [[String(n.id), answers[String(n.id)]]] : []));
       const known = view === 'archive' ? LocalStore.provenance(this.paths.database) : undefined;
       // Any other report is an agent's own, so a later run says nothing about its age.

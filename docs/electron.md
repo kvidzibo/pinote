@@ -1267,7 +1267,8 @@ When it decides:
 #### Answering the agent
 
 While a verdict **Needs you** counts, **Answer** is the main button on the task's page. Write your answer and choose
-**Send answer** (**Ctrl+Enter**). A draft is kept if you leave.
+**Send answer** (**Ctrl+Enter**). A draft is kept if you leave, also when the task gets a reminder or is completed on your phone
+or in a terminal: its page shows the text again once the task is back in the list.
 
 - The line below the text says where it goes: to the task's Pi session, which takes it once it is idle with an empty
   editor, or to the closed one, which is resumed in Kitty. If its file is gone, a new session starts with your answer and the judge's reason.

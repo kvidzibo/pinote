@@ -524,15 +524,18 @@ test('an answer to what the judge left to the user goes to its session once, and
   LocalStore.openTask(paths.database, session, file, Number(other)); assert.equal((await question()).session, 'busy'); assert.match((await answer('one')).error.message, new RegExp(`works on task #${other} now`));
   LocalStore.openTask(paths.database, session, file, number); assert.equal(waits(), undefined);
   assert.deepEqual((await answer('one')).result, { changed: true, id: number, session: 'open', answer: true }); assert.equal(store.get(id).state, 'in_progress');
-  assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }); assert.deepEqual(await question(), { run: 'one', session: 'open', sent: true }); assert.match((await answer('one')).error.message, /still waits/);
+  assert.deepEqual(waits(), { task: number, text: 'Staging', answer: true }); assert.deepEqual(await question(), { run: 'one', session: 'open', sent: true }); assert.match((await answer('one')).error.message, /answer already/);
   const db = new DatabaseSync(paths.database + '.local.db'); t.after(() => db.close());
   // An older pi-note compares this with the start of the task, and would send it as requested changes.
   assert.notEqual(db.prepare('SELECT started FROM requested_changes').get()!.started, store.last_start(id));
   // It counts as the user's input, and the agent goes on.
-  assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file));
+  assert.ok(LocalStore.lastStop(paths.database, number)!.touched); assert.ok(LocalStore.takeChanges(paths.database, number, file)); assert.equal((await question()).sent, true, 'Until it does');
   asks('two', Date.now() + 1000); assert.deepEqual(await question(), { run: 'two', session: 'open' });
+  // The question was about another text.
+  const { text, updated_at } = store.get(id); store.edit(id, 'Edited', { expected_updated_at: updated_at }); assert.equal(await question(), undefined); assert.equal((await answer('two')).error.code, 'conflict');
+  store.edit(id, text, { expected_updated_at: store.get(id).updated_at });
   // Closed, without a folder or a Kitty to resume it in: nothing is left behind.
-  LocalStore.openTask(paths.database, session, file, undefined); assert.equal((await question()).session, 'closed');
+  LocalStore.openTask(paths.database, session, file, undefined); assert.deepEqual(await question(), { run: 'two', session: 'closed', resume: session });
   const path = process.env.PATH; t.after(() => { process.env.PATH = path; }); process.env.PATH = join(root, 'none');
   assert.match((await answer('two')).error.message, /cannot find/); assert.equal(waits(), undefined); process.env.PATH = path;
   await call('tag_folder', { name: 'work', folder: null }); assert.match((await answer('two')).error.message, /no folder/); await call('tag_folder', { name: 'work', folder: root });

@@ -3420,7 +3420,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
   if (action === 'done') {
     const more = el('p'), plural = (count: number, name: string) => `${count} ${name}${count === 1 ? '' : 's'}`; status.after(more);
     modal.update = () => {
-      const made = tasks.reduce((sum, task) => sum + followUps(task).filter(({ ticked }) => ticked).length, 0), closed = state.acceptClosesPi ? tasks.filter(task => judgedComplete(task) && active?.openTasks?.includes(task.id)).length : 0;
+      const made = tasks.reduce((sum, task) => sum + followUps(task).filter(({ ticked }) => ticked).length, 0), closed = state.acceptClosesPi ? tasks.filter(task => judgedComplete(task)).reduce((sum, { id }) => sum + (active?.openTasks?.filter(open => open === id).length ?? 0), 0) : 0;
       const text = [made && `creates ${plural(made, 'follow-up task')}`, closed && `closes ${plural(closed, 'Pi session')}`].filter(Boolean).join(' and ');
       put(more, { hidden: !text, textContent: text && `This also ${text}.` });
     };
@@ -4019,7 +4019,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), asked = openQuestion(task), lost = active?.lostSessions?.[id], found = statusOf(task);
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), asked = openQuestion(task), found = statusOf(task);
     // While an alert has the task, its line says what is next.
     const note = asked?.sent ? 'Your answer waits until its Pi session takes it, which needs pi-note 0.168.0 or newer' : judged?.verdict === 'finished' && !judged.outdated && found && SITUATIONS[found.situation].yours && !watcherAlerts.has(id) ? finishedNeeds(task) : undefined;
     const judgedKey = JSON.stringify([judged, complete, note, active?.accepted?.[id], tasks.map(({ ticked, ...rest }) => rest)]);
@@ -4032,7 +4032,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const plan = !judged && judgeOn(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, asked && [asked.run, asked.sent, lost, active?.liveSessions?.includes(lost!)], actionsVersion()]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, asked && [asked.run, asked.sent, asked.resume], actionsVersion()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) { const focused = shown === document.activeElement; shown.replaceWith(next); if (focused) next.focus(); }
@@ -4131,7 +4131,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   const box = el('div', undefined, 'review-reply'), text = el('textarea');
   const hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'); hint.setAttribute('role', 'status'); failed.setAttribute('role', 'alert'); failed.hidden = true;
   // The saved draft holds twice the text a task takes.
-  text.rows = 3; text.maxLength = 65536; box.hidden = true;
+  text.rows = 3; text.maxLength = 65536; text.setAttribute('aria-label', 'Unsent text'); box.hidden = true;
   box.append(text, failed, hint);
   // `opened` is undefined until Request changes, Answer or Cancel is used: a kept draft then shows itself. `answers`: the text is an answer.
   let task: Task, shown = false, answers = false, opened: boolean | undefined, control: HTMLButtonElement | undefined;
@@ -4150,14 +4150,14 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     text.readOnly = readonly || busyTasks.has(id);
     if (control) control.disabled = blocked();
     const asked = answers ? openQuestion(task) : undefined, note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
-      : answers && !subject() ? 'Nothing to answer now: its agent goes on, or you answered already · draft is kept'
+      : !subject() ? 'Cannot be sent now, as nothing waits for your text · draft is kept'
       : changed ? `${answers ? 'The question' : 'The report'} changed since you began writing · edit before sending` : `${asked ? answerGoes[asked.session] + ' · ' : ''}${asked?.session === 'busy' ? '' : 'Ctrl+Enter sends · '}draft is kept if you leave`;
     if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {
     task = next;
-    // What is being written does not go away when its agent goes on meanwhile.
-    const kept = draft(), found = subject(), show = (!!found || shown && answers && !!text.value) && (opened ?? (shown || !!kept));
+    // Text does not go away with what it is about, for example when its agent goes on, or the task gets a reminder.
+    const kept = draft(), found = subject(), show = found ? opened ?? (shown || !!kept) : !!kept;
     if (found) { answers = !judgedComplete(task); const label = answers ? 'Answer' : 'Requested changes'; if (text.getAttribute('aria-label') !== label) text.setAttribute('aria-label', label); }
     if (show !== shown) { shown = show; box.hidden = !show; text.value = show && kept ? kept.text : ''; changed = false; failed.hidden = true; }
     if (found && shown && kept && kept.about !== about()) changed = true;
@@ -4187,7 +4187,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault(); void track(send());
   });
-  return { box, update, send, toggle, active: () => shown, answers: () => answers, attach: (button: HTMLButtonElement) => { control = button; sync(); } };
+  return { box, update, send, toggle, active: () => shown && !!subject(), answers: () => answers, attach: (button: HTMLButtonElement) => { control = button; sync(); } };
 }
 
 /** The task's status as its row has it, or else whether it was started. */
@@ -4203,7 +4203,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly || closedEdits.has(task.id)), label);
     bar.append(control); return control;
   };
-  const asked = openQuestion(task), complete = judgedComplete(task), lost = active?.lostSessions?.[task.id];
+  const asked = openQuestion(task), complete = judgedComplete(task);
   if (reply.active()) {
     add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector<HTMLButtonElement>('.reply')?.focus(); });
     const send = add({ src: customIconUrl('send') }, reply.answers() ? 'Send answer' : 'Send changes', reply.send); send.classList.add('primary'); reply.attach(send);
@@ -4215,7 +4215,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     // Does what the first start button of its row does.
     const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
     const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
-    if (asked && lost && !active?.liveSessions?.includes(lost)) add({ src: customIconUrl('clock') }, 'Resume session', () => resumeSession(task, lost));
+    if (asked?.resume) add({ src: customIconUrl('clock') }, 'Resume session', () => resumeSession(task, asked.resume));
     const main = add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next));
     if (asked && !asked.sent) add({ src: customIconUrl('message-square') }, 'Answer', () => reply.toggle(true)).classList.add('primary', 'reply'); else main.classList.add('primary');
   }
@@ -5817,7 +5817,7 @@ async function launchSession(task: Task, session: string, wake?: string[]): Prom
   if (readonly) return 'writes are paused';
   if (busyTasks.has(task.id)) return 'another action on it is still running';
   let failure: string | undefined = 'no folder chosen';
-  const lost = (snapshot: Snapshot | null) => snapshot?.lostSessions?.[task.id] === session;
+  const lost = (snapshot: Snapshot | null) => snapshot?.lostSessions?.[task.id] === session || snapshot?.questions?.[task.id]?.resume === session;
   const live = (snapshot: Snapshot | null) => !!snapshot?.liveSessions?.includes(session);
   const wasLost = lost(active), wasLive = live(active);
   resuming.add(session);
@@ -8650,7 +8650,7 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   const box = el('div', undefined, 'judge-reply'), text = el('textarea'), hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'), actions = el('div', undefined, 'judge-actions');
   const forget = () => { if (state.replies?.[task.id]) { delete state.replies[task.id]; saveSoon(); } };
   text.rows = 3; text.maxLength = 65536; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Requested changes');
-  const kept = state.replies?.[task.id]; if (kept?.about === CHANGES) text.value = kept.text;
+  const kept = state.replies?.[task.id]; if (kept?.action === 'changes') text.value = kept.text;
   hint.id = `changes-hint-${task.id}`; text.setAttribute('aria-describedby', hint.id); failed.setAttribute('role', 'alert'); failed.hidden = true;
   const submitChanges = async () => {
     if (send.disabled) return;
@@ -9484,7 +9484,8 @@ async function poll(): Promise<void> {
       }
     }
     syncPins();
-    for (const key of Object.keys(state.replies ?? {})) if (state.replies![key].about !== CHANGES && !busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
+    // Unsent text outlives a reminder and a completion elsewhere: only that of the oldest tasks goes, as the state has a limit.
+    for (const key of Object.keys(state.replies ?? {}).slice(0, -500)) { delete state.replies![key]; saveSoon(); }
     const keptTags = creationTags().filter(name => next.tags.some(t => t.name === name));
     if (keptTags.length < creationTags().length) {
       // An external rename or deletion can change the tags without blurring the composer.

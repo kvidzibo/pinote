@@ -268,7 +268,10 @@ test('accepting a task in the desktop closes its idle Pi, if asked, but never on
     return client.choose();
   }), 0, 'The menu is open');
   const first = create(), second = create();
-  LocalStore.openTask(database, 'session', 'file', first.id); LocalStore.requestClose(database, first.id); plain('done', first.id);
+  // Each process that holds it is asked, so each counts.
+  LocalStore.openTask(database, 'session', 'file', first.id); const local = new DatabaseSync(`${database}.local.db`);
+  local.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(first.id, 'other', 'other', process.ppid); assert.equal(LocalStore.openTasks(database, [first.id, second.id]).get(first.id), 2);
+  assert.equal(LocalStore.requestClose(database, first.id).sessions, 2); local.prepare("DELETE FROM task_sessions WHERE session='other'").run(); local.prepare('DELETE FROM close_requests WHERE pid=?').run(process.ppid); local.close(); plain('done', first.id);
   assert.equal(LocalStore.takeClose(database, 'session', second.id), undefined); assert.equal(LocalStore.takeClose(database, 'session'), undefined, 'Another task came first');
   LocalStore.openTask(database, 'session', 'file', second.id); LocalStore.requestClose(database, second.id);
   const db = new DatabaseSync(database + '.local.db'); db.exec('UPDATE close_requests SET at=at-60000'); db.close();
