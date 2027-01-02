@@ -266,7 +266,8 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 A chain is an ordered list of steps, each with one or more tasks; a task is in at
 most one chain. Start the first step as usual. Completing every task of a step,
 from Electron, Pi or the CLI, makes the next step ready to
-[start from Electron](electron.md#task-chains). Nothing starts by itself: a step that becomes ready while
+[start from Electron](electron.md#task-chains). Nothing starts by itself, unless you let the
+[judge](electron.md#when-everything-is-merged) do that: a step that becomes ready while
 Electron is closed waits there for **Start next**.
 
 Create and manage chains from the CLI (0.89.0+), also from Pi's shell:

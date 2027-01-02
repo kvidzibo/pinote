@@ -11,9 +11,9 @@ export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, or with its switch off, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them, as is always one with something to read.
-   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
+   * The rest is off unless set: starting the next step of a chain, `startsEarly` also before the user accepts a task left as Agent complete, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
    * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. `links`: suggested follow-ups become a chain. `accepts`: agents that ask are sent back with what they recommend. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; links?: boolean; accepts?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; startsEarly?: boolean; links?: boolean; accepts?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -25,8 +25,8 @@ export type JudgeRunner = {
   merge(request: MergeRequest, signal: AbortSignal): Promise<MergeResult | { failure: string }>;
   /** Marks a task Done or Agent complete, always the latter with something to read; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
   complete(request: DoneRequest, task: JudgeTask, toRead: boolean): Promise<DoneResult | { failure: string }>;
-  /** Starts this task of a chain; false when it did not start. */
-  start(task: Pick<JudgeTask, 'id' | 'created_at'>): Promise<boolean>;
+  /** Starts this task of a chain while `allowed`; false when it did not start. */
+  start(task: Pick<JudgeTask, 'id' | 'created_at'>, allowed: () => boolean): Promise<boolean>;
   /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet.
    * `wanted`: whether it is still closed, with the reason waiting. */
   resume(task: JudgeTask, session: string, wanted: () => boolean): Promise<{ failed?: string; retry?: boolean }>;
@@ -150,9 +150,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (next && mergeAllowed(item)) await mergeNext(item, note, next);
       return;
     }
-    const review = item.toRead || !settings()?.marksDone;
+    const own = settings(), review = item.toRead || !own?.marksDone, early = own?.startsEarly && (review || own.startsNext);
     const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url),
-      prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })), ...(review && { review }) }, note, item.toRead);
+      prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })), ...(review && { review }), ...(early && { early }) }, note, item.toRead);
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
@@ -160,8 +160,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     record(item.run, { step: review ? 'complete' : 'done' });
     for (const task of result.next ?? []) {
       // The settings may change while an earlier one opens, or this one waits for its turn.
-      const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
-      const started = !barred() && await start(task), why = !started && barred();
+      const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : result.early && !own.startsEarly ? 'starting the next chain step before the review is off in the settings' : review ? LocalStore.openVerdicts(database, [id]).some(open => open.run === item.run && !open.touched) ? undefined : `its agent or the user went on with task ${id}` : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
+      const started = !barred() && await start(task, () => !barred()), why = !started && barred();
       if (why) log(`Task ${task.id} not started: ${why}`);
       record(item.run, { step: started ? 'started' : 'not_started', task: task.id, ...(why && { why }) });
     }
