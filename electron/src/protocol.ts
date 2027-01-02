@@ -896,6 +896,8 @@ export type PinoteApi = BackendApi & {
   unqueueAlert(id: number): Promise<void>;
   /** Brings the alert session to the front, or reopens it. */
   openAlertSession(): Promise<void>;
+  /** Brings the Pi session with the judge's question after this run to the front, also if it has the task deselected. False if it is not in Kitty. */
+  openAskingSession(id: number, run: string): Promise<boolean>;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
   /** Differs after another process changed the databases; undefined when that cannot be told. */
   dataVersion(): Promise<string | undefined>;

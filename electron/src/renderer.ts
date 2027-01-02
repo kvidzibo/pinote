@@ -2919,10 +2919,8 @@ function statusList(): readonly TaskStatus[] {
 function statusOf(task: Task): ShownStatus | undefined {
   if (!isProgress(task)) return;
   const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
-  // Kitty finds a tab by its task: with several, it may be one that did not ask.
-  const asked = openQuestion(task)?.session, holders = active?.openTasks?.filter(id => id === task.id).length ?? 0;
   const facts: StatusFacts = { complete, advised: !!advisedRun(task), outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
-    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: asked ? holders === 1 : holders > 0, asked };
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id], open: active?.openTasks?.includes(task.id), asked: openQuestion(task)?.session };
   const found = situationOf(facts); if (!found) return;
   const status = statusFor(found.situation, statusList());
   return { ...found, status, opens: opensFor(found, status, facts) };
@@ -3001,9 +2999,11 @@ async function openStatus(task: Task, onPage = false): Promise<void> {
     case 'alert': return alertMenu(task);
     case 'session': return openAlertSession();
     case 'resume': api.logUse('action', 'resume'); return resumeSession(task, openQuestion(task)?.resume ?? active?.lostSessions?.[task.id]);
-    case 'kitty':
+    case 'kitty': {
+      const asked = openQuestion(task), run = asked?.session === 'open' ? asked.run : undefined;
       // A Pi outside Kitty has the task, or it was just closed. The page can take the answer then.
-      if (!await goToKitty(task.id) && !closing && (found!.situation === 'needs-you' || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
+      if (!await (run === undefined ? goToKitty(task.id) : goToAsking(task.id, run)) && !closing && (run !== undefined || statusClick(found!.status) === 'kitty')) openReview(task, '[data-row-element="status"]');
+    }
   }
 }
 /** The icon and colour of a status. */
@@ -5814,6 +5814,14 @@ async function focusKitty(id: number): Promise<boolean> {
 }
 /** From a control other than the Go to Kitty tab action. */
 function goToKitty(id: number): Promise<boolean> { api.logUse('action', 'focus'); return focusKitty(id); }
+/** To the Pi session with the judge's question after this run, whichever has the task selected. Whether it is there. */
+async function goToAsking(id: number, run: string): Promise<boolean> {
+  if (closing) return false;
+  api.logUse('action', 'focus');
+  try { if (await api.openAskingSession(id, run)) return true; report(`The Pi session that asked about task #${id} is not open in Kitty.`); }
+  catch (error) { report(ipcMessage(error)); }
+  return false;
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();

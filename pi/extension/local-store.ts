@@ -531,13 +531,13 @@ export class LocalStore {
         !!store.db.prepare(`INSERT INTO judge_done VALUES(?,?,NULL,?) ON CONFLICT(run) DO UPDATE SET checked=excluded.checked`).run(run, task, checked ? Date.now() : null).changes);
     } finally { store?.close(); }
   }
-  /** The session of a completed task, and the other task that session has open now. */
-  private static freeSession(db: DatabaseSync, task: number, file: string): { state: FinishedTask['session']; session?: string; other?: number } {
+  /** The session a run on this task was in, and the other task that session has open now. `pids`: the processes that have an open one, one with the task selected first. */
+  private static freeSession(db: DatabaseSync, task: number, file: string): { state: FinishedTask['session']; session?: string; other?: number; pids?: number[] } {
     const saved = db.prepare('SELECT session FROM task_sessions WHERE file=? ORDER BY used DESC').get(file)?.session;
     if (saved === undefined) return { state: 'gone' };
-    const live = db.prepare('SELECT * FROM task_sessions WHERE open>0 AND session=?').all(saved).filter(row => !dead(Number(row.pid), row.identity));
+    const live = db.prepare('SELECT * FROM task_sessions WHERE open>0 AND session=? ORDER BY open=1 DESC,used DESC').all(saved).filter(row => !dead(Number(row.pid), row.identity));
     const other = live.find(row => row.open === 1 && row.task_id !== task), session = String(saved);
-    return other ? { state: 'busy', session, other: Number(other.task_id) } : { state: live.length ? 'open' : existsSync(file) ? 'closed' : 'gone', session };
+    return other ? { state: 'busy', session, other: Number(other.task_id) } : live.length ? { state: 'open', session, pids: [...new Set(live.map(({ pid }) => Number(pid)))] } : { state: existsSync(file) ? 'closed' : 'gone', session };
   }
   /** What the judge left to the user and can be answered, of these tasks, given with their judged content. */
   static questions(database: string, started: ReadonlyMap<number, string>): Map<number, OpenQuestion> {

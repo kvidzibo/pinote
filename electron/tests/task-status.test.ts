@@ -81,6 +81,7 @@ test('a task has one status: who is next on it', () => {
     ['Judge asks, session gone', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), asked: 'gone' }, 'Needs you', 'needs-you', 'page'],
     ['Judge asks, an older pi-note did not save where', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), open: true }, 'Needs you', 'needs-you', 'page'],
     ['Judge asks in a closed session, another has the task', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), open: true, asked: 'closed' }, 'Needs you', 'needs-you', 'resume'],
+    ['Judge asks in an open session without the task', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), closed: true, asked: 'open' }, 'Needs you', 'needs-you', 'kitty'],
     ['Judge asks in a session now on another task', { ...ended({ left: 'decide' }), verdict: verdict('needs_user'), closed: true, asked: 'busy' }, 'Needs you', 'needs-you', 'page'],
     ['Finished, open PR, merging off or allowed after the verdict', { ...ended({ left: 'merging approved PRs is off' }), verdict: verdict('finished'), open: true }, 'Needs you', 'needs-you', 'page'],
     ['Finished, but only asked for', { ...ended({ left: 'it is READ ONLY' }), verdict: verdict('finished'), advised: true }, 'Your turn', 'stopped', 'page'],

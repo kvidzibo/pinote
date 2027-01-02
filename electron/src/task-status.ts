@@ -122,7 +122,7 @@ export type StatusFacts = {
   verdict?: Pick<TaskVerdict, 'verdict' | 'outdated' | 'at'>; alert?: WatcherAlert;
   /** No running Pi has the task open, and one of its sessions can be resumed. */
   closed?: boolean;
-  /** A running Pi has the task open; with a question, only one has. */
+  /** A running Pi has the task open. */
   open?: boolean;
   /** The state of the session with the judge's question, which need not be the one used last. */
   asked?: OpenQuestion['session'];
@@ -135,7 +135,7 @@ const inHand = ({ session, waiting, open, waitsFor, sends }: WatcherAlert): bool
 
 /** The task's own Pi session, the one with the judge's question if there is any, or its page without one to go to. */
 const ownSession = ({ closed, open, asked }: Pick<StatusFacts, 'closed' | 'open' | 'asked'>): Opens =>
-  (asked ? asked === 'closed' : closed) ? 'resume' : open && (!asked || asked === 'open') ? 'kitty' : 'page';
+  (asked ? asked === 'closed' : closed) ? 'resume' : (asked ? asked === 'open' : open) ? 'kitty' : 'page';
 /** What a click on a task's status opens, as set for that status. */
 export function opensFor({ opens }: Situated, status: Pick<TaskStatus, 'click'>, facts: StatusFacts): Opens {
   const click = statusClick(status); return click === 'page' ? 'page' : click === 'kitty' ? ownSession(facts) : opens;

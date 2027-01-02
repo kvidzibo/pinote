@@ -1303,6 +1303,18 @@ async function boot() {
       }
       if (host.alertQueue.starting()) await startAlertSession(host, file && existsSync(file) ? file : undefined);
     }),
+    'open-asking-session': async (_event, id: unknown, run: unknown): Promise<boolean> => {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || typeof run !== 'string' || run.length > 128) throw new Error('Invalid question');
+      const found = LocalStore.finishedSession(database, id, run), pids = found?.pids ?? [];
+      let focused = false;
+      for (const pid of pids) {
+        const response = await backend.call('alert_session', { action: 'focus', pid });
+        if (!response.ok) { log(`Go to the Pi session that asked about task ${id}: backend error ${response.error.code}`); throw new Error(response.error.message); }
+        if (focused = (response.result as Operations['alert_session']['result']).found) break;
+      }
+      log(`Go to the Pi session that asked about task ${id}: ${focused ? 'focused' : pids.length ? 'not in Kitty' : found?.state ?? 'no open question'}`);
+      return focused;
+    },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {
       const result = await dialog.showOpenDialog(window!, { title: 'Add watcher script', properties: ['openFile'] });
