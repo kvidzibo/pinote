@@ -195,8 +195,8 @@ try {
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
     const suggests = reason => says(JSON.stringify({reason,verdict:'finished',to_read:false,follow_ups:[{title:'Delete old exports',text:'They hold addresses.',important:true},{title:'Measure it',text:'In two days.',important:true},{title:'Export as XLSX',text:'Dates keep their format.',important:false}]}));
     const draft = 'Export as XLSX\n- Dates stay dates\n- Same filters as CSV\n\n'+'Excel shows the dates of CSV files wrongly. '.repeat(30).trim()+'\n\nReport: audit.md, F1';
-    await suggests('All of it is done.');
-    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:`It is blue.\n\n\`\`\`\n${draft}\n\`\`\``}})+'\n');
+    await writeFile(join(root,'export.md'),'# Export'); await suggests('All of it is done.');
+    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:`It is blue.\n\n\`\`\`\n${draft}\n\`\`\`\n\n- [export.md](${root}/export.md)\n![Sketch](${root}/sketch.png)`}})+'\n');
     await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
     const review = mark('review','Judge: Finished.'); await review.waitFor(); await page.mouse.move(0,0); await shot('judge-complete-row');
     assert.match(await review.getAttribute('title'),/^Review for \S+: the judge found it finished\nJudge: Finished\. All of it is done\.\nSuggested follow-ups: 2 of 3 created when you accept\nClick: opens the task page$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
@@ -208,6 +208,7 @@ try {
     assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor(); assert.ok(await card.getByText('Accepting creates what is ticked, linked in this order.').isVisible());
     await tick('Measure it').uncheck(); await accepts(' + 1 task').waitFor(); await tick('Delete old').press('Space'); await accepts('').waitFor(); assert.ok(await tick('Delete old').evaluate(box=>box===document.activeElement),'The focus stays'); await tick('Export as').check();
     await until(async()=>call('snapshot',{view:'active'}).suggested[judged.id].map(({ticked})=>ticked).join()==='false,false,true','The ticks are saved'); await page.waitForTimeout(1500); assert.deepEqual(await ticks(),[false,false,true]); await shot('judge-follow-ups');
+    assert.deepEqual(await card.locator('.follow-up-file').allTextContents(),['export.md','sketch.png: not attached. Missing']);
     // A task the agent drafted shows its beginning, and all of it on request.
     const whole = card.locator('.follow-up-draft > p'), cut = () => whole.evaluate(text=>text.scrollHeight>text.clientHeight+1); assert.equal(await whole.textContent(),draft.slice(draft.indexOf('\n')+1)); assert.ok(await cut());
     await card.getByRole('button',{name:'Show details',exact:true}).click(); assert.ok(!await cut()); assert.ok(await card.getByRole('button',{name:'Hide details',exact:true}).evaluate(toggle=>toggle===document.activeElement)); await shot('judge-follow-up-draft');
@@ -229,7 +230,7 @@ try {
     await tick('Export as').uncheck(); await accepts('').click(); await accepts(' + 1 task').waitFor(); await page.waitForTimeout(300); assert.equal(note('agent','get',String(judged.id)).state,'in_progress');
     assert.deepEqual(await ticks(),[false,false,true]); await accepts(' + 1 task').click(); await pane.waitFor({state:'detached'});
     const created = page.locator('.task-row',{hasText:'Export as XLSX'}); await created.waitFor(); assert.equal(await page.locator('.task-row',{hasText:/Delete old|Measure it/}).count(),0);
-    assert.ok(call('snapshot',{view:'active'}).notes.some(({text})=>text===`${draft}\n\nFollow-up of #${judged.id}: ${judged.text.split('\n')[0]}`),'Created as drafted');
+    assert.ok(call('snapshot',{view:'active'}).notes.some(({text})=>text.replace(/sha256-\w{64}/,'HASH')===`${draft}\n\nFollow-up of #${judged.id}: ${judged.text.split('\n')[0]}\n\n[export.md](pinote:HASH)\n\nListed with this draft, but not attached: \`${root}/sketch.png\` (Missing)`),'Created as drafted, with its files');
     // Undo keeps it, and accepting again creates no other one.
     await page.getByRole('button',{name:`Undo: restore task ${judged.id}`,exact:true}).click(); const again = page.locator(`.task-row.progress[data-id="${judged.id}"]`).getByRole('checkbox',{name:/^Task \d+: /}); await again.waitFor(); await again.click();
     await until(async()=>note('agent','get',String(judged.id)).state==='done','Accepted again'); await page.waitForTimeout(500); assert.equal(await created.count(),1); await shot('judge-follow-up-created');
