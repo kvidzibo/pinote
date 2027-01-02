@@ -133,8 +133,9 @@ const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: C
 const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${JUDGE_AGAIN})`;
-/** The same for a task the user asked to have judged: also a run that was interrupted, and one whose verdict no longer counts for any reason. */
-const UNJUDGED_ASKED = `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished)) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE r.finished IS NOT NULL AND NOT ${PASSED}
+/** The same for a task the user asked to have judged: also a run that was interrupted or cut off by a crash, and one whose verdict no longer counts for any reason. */
+const UNJUDGED_ASKED = `SELECT r.id AS run,r.task_id,coalesce(s.at,max(r.started,r.finished),r.started) AS at FROM task_runs r LEFT JOIN task_stops s ON s.run=r.id WHERE (r.finished IS NOT NULL OR gone(r.pid,r.identity)) AND NOT ${PASSED}
+  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id AND n.started>coalesce(r.finished,r.started))
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=r.id AND v.outdated=0)`;
 /** What a verdict's column says about its pull requests, by URL, whether there is something to read, whether it is only advice, whether the user may have typed unnoticed, and what it answers. */
 const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> & Pick<Verdict, 'answers'> & { toRead: boolean; advice: boolean; untold: boolean } => { const { diffs = {}, toRead, advice, untold, answers, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs, toRead: !!toRead, advice: !!advice, untold: !!untold, ...(answers && { answers }) }; };
@@ -296,6 +297,13 @@ export class LocalStore {
     finally { store.close(); }
   }
 
+  /** A run ended before its agent was done. Like recordStop, this says that its Pi tells what the user types. */
+  static recordInterruption(database: string, task: number, run: string) {
+    const store = LocalStore.open(database, true)!;
+    try { store.write(() => store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task), true); }
+    finally { store.close(); }
+  }
+
   private static judged<T>(database: string, read: (db: DatabaseSync) => T, table = 'task_verdicts'): T | undefined {
     const path = LocalStore.path(database, false);
     if (!path) return;
@@ -350,14 +358,10 @@ export class LocalStore {
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(asked ? UNJUDGED_ASKED + ' AND r.id=?' : UNJUDGED + ' AND s.run=?').get(run)) return false;
-        // A stop without a row in verdict_acts was recorded by a Pi that does not tell what the user types. An interrupted run has neither.
-        const untold = asked && !!store.db.prepare('SELECT 1 FROM task_stops WHERE run=? AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=task_stops.run)').get(run);
+        // Without a row in verdict_acts, the run is from a Pi that does not tell what the user types, unless that crashed and left nothing to type in.
+        const untold = asked && !!store.db.prepare(`SELECT 1 FROM task_runs r WHERE id=? AND pid<>${INTERRUPTED} AND NOT gone(pid,identity) AND NOT EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=r.id)`).get(run);
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }), ...(toRead && { toRead }), ...(advice && { advice }), ...(untold && { untold }), ...(answers?.length && { answers }) }));
-        if (asked) {
-          store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
-          // From now on an interrupted run is a stop like any other, such as for another commit.
-          store.db.prepare('INSERT OR IGNORE INTO task_stops SELECT id,task_id,max(started,finished) FROM task_runs WHERE id=?').run(run);
-        }
+        if (asked) store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
         store.db.prepare('DELETE FROM judge_requests WHERE task_id=?').run(task);
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         also?.();
@@ -661,10 +665,15 @@ export class LocalStore {
     return db;
   }
 
-  /** `commit`: a pull request got another one. */
-  static outdateVerdict(database: string, run: string, again = false) {
+  /** `again`: a pull request got another commit, or the verdict was not enough. `renew`: also has an interrupted run judged again, which only a request can. */
+  static outdateVerdict(database: string, run: string, again = false, renew = false) {
     const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(again ? JUDGE_AGAIN : 1, run)); } finally { store?.close(); }
+    try {
+      store?.write(() => {
+        store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(again ? JUDGE_AGAIN : 1, run);
+        if (renew) store.db.prepare('INSERT OR IGNORE INTO judge_requests SELECT task_id,? FROM task_runs WHERE id=? AND NOT EXISTS (SELECT 1 FROM task_stops WHERE run=task_runs.id)').run(Date.now(), run);
+      });
+    } finally { store?.close(); }
   }
 
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
@@ -870,15 +879,15 @@ export class LocalStore {
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
-  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task. `keep` is one to return also if it saved nothing before that.
+  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task. `keep` is one to return also if it saved nothing before that or its file is gone.
   static settledRuns(database: string, task: number, keep?: string) {
     const store = LocalStore.open(database);
     try {
       const last = store?.db.prepare('SELECT finished,report,previous FROM task_summaries WHERE task_id=?').get(task);
       const rows = store?.db.prepare('SELECT * FROM task_runs WHERE task_id=?').all(task) ?? [];
       return { reports: [last?.report, last?.previous], runs: rows.flatMap(row => {
-        const finished = LocalStore.runEnd(database, store!.db, row) ?? (row.id === keep && row.finished !== null ? Number(row.started) : null);
-        return finished === null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
+        const end = LocalStore.runEnd(database, store!.db, row), finished = end === undefined && row.id === keep ? Number(row.started) : end;
+        return finished == null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
           fresh: finished > Number(last?.finished ?? 0), interrupted: row.finished === null || row.pid === INTERRUPTED }];
       }) };
     } finally { store?.close(); }

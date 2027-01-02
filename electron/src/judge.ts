@@ -99,13 +99,15 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     holds.set(run, why);
   };
   let busy = false, limit: { model: string; until: number } | undefined;
+  /** Has the same stop judged again. */
+  const judgeAgain = (run: string, note?: JudgeTask) => LocalStore.outdateVerdict(database, run, true, !!note && !!settings()?.on(note) && judgeable(note));
   /** A verdict no longer counts once an open pull request it judged has another commit. */
   const outdate = (open: Map<number, JudgeTask>): boolean => {
     let found = false;
     for (const { task, run, commits } of LocalStore.judgedCommits(database, [...open.keys()])) {
       const note = open.get(task), moved = note && prs(note).find(({ url, head }) => head && commits[url] && commits[url] !== head);
       if (!moved) continue;
-      LocalStore.outdateVerdict(database, run, true); found = true;
+      judgeAgain(run, note); found = true;
       log(`Verdict on task ${task} outdated: ${moved.url} has commit ${moved.head!.slice(0, 12)}`);
       record(run, { step: 'outdated', why: `${moved.url} has another commit, ${moved.head!.slice(0, 7)}` });
     }
@@ -124,7 +126,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
     const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')).toLowerCase(), since = Math.max(item.at, mergedInto.get(repository) ?? launched);
-    if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); record(run, { step: 'outdated', why: `${url} was not read for a merge` }); return log(`Verdict on task ${task} outdated: ${url} was not read for a merge`); }
+    if (!item.diffs[url]) { judgeAgain(run, note); record(run, { step: 'outdated', why: `${url} was not read for a merge` }); return log(`Verdict on task ${task} outdated: ${url} was not read for a merge`); }
     const why = against(note, next, since);
     if (why) { if (next.begunAt < since) recheck(task); else unmerged.delete(run); return hold(run, task, why); }
     const head = item.commits[url], stop = new AbortController(); merging = { note, url, since, stop };
@@ -247,7 +249,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (!note || note.editing || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); record(run, { step: 'outdated', why: 'the task was edited or started again' }); continue; }
       // Nothing may follow from it. Judge is on now, so it reads this stop itself, also if the agent was interrupted.
-      if (item.advice && mayAct(note)) { LocalStore.requestJudge(database, task, now()); LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: it was only asked for, and Judge is on now`); record(run, { step: 'outdated', why: 'it was only asked for, and Judge is on now' }); continue; }
+      if (item.advice && mayAct(note)) { judgeAgain(run, note); log(`Verdict on task ${task} outdated: it was only asked for, and Judge is on now`); record(run, { step: 'outdated', why: 'it was only asked for, and Judge is on now' }); continue; }
       if (item.complete || item.untold || verdict === 'needs_user' || !mayAct(note)) continue;
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
@@ -360,7 +362,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), judge: row.state === 'judging' ? 'reads' : 'waits', why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
           : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };
         else if ((tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
-        else if (!row && !item && (!last || last.outdated) && mayAct(note)) known.missed = last ? 'edited' : 'interrupted';
+        else if (!row && !item && (!last || last.outdated) && mayAct(note)) known.missed = last ? 'changed' : 'interrupted';
       }
       return Object.keys(known).length > 1 ? [known] : [];
     })];

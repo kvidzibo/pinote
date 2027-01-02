@@ -3048,11 +3048,12 @@ function judgeMark(task: Task): JudgeMark | undefined {
   const run = active?.taskRuns?.[task.id], stopped = isProgress(task) && (outlooks ? outlooks.get(task.id)?.stopped : run?.running.length ? undefined : run?.finished);
   const { asked, gaveUp, missed, held, next } = outlooks?.get(task.id) ?? {}, verdict = active?.verdicts?.[task.id], plan = judgeOn(task), own = state.taskLaunch?.[task.id];
   const never = plan ? undefined : !judgeable(task) ? 'it is READ ONLY' : `Judge is off ${own?.created === task.created_at && own.options.launchJudge === null ? 'for it' : 'by default'}`;
-  if (!stopped && plan) return { look: 'planned', title: plan };
+  // Asked for, it is judged also if its agent is interrupted.
   if (!stopped && asked) return { look: 'planned', title: 'Will be judged once its agent stops, as you asked\nClick to cancel', ask: false };
+  if (!stopped && plan) return { look: 'planned', title: plan };
   if (stopped && (next?.judge || asked && !gaveUp || verdict && !verdict.outdated)) return;
   // A check that was asked for does not fail for what Judge is set to.
-  const why = (asked ? undefined : never) ?? (gaveUp ? 'the judge failed 3 times' : missed && { edited: 'you edited it since its verdict', interrupted: 'its agent was interrupted' }[missed]);
+  const why = (asked ? undefined : never) ?? (gaveUp ? 'the judge failed 3 times' : missed && { changed: 'it changed since its verdict', interrupted: 'its agent was interrupted' }[missed]);
   return why ? { look: 'off', title: `${stopped ? 'Not judged' : 'Will not be judged'}: ${why}\nClick to judge it ${!stopped ? 'once its agent stops' : held ? 'once its PRs are green' : 'now'}${never ? ', for its verdict and follow-ups only' : ''}`, ask: true } : undefined;
 }
 function judgeBadge({ look, title, ask }: JudgeMark, style: TaskRowStyle = 'icon', task?: Task): HTMLElement {
