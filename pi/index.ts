@@ -621,7 +621,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const resumed = resumePrompt; resumePrompt = undefined;
     if (resumed && session) {
       const current = session.current(), owner = session;
-      // As long as autostart waits. Whatever happened meanwhile goes first: the prompt then stays a draft.
+      // Whatever happened meanwhile goes first: the prompt then stays a draft.
       setTimeout(() => {
         if (!current()) return;
         const kept = owner.view?.state.selectedId !== resumed.task ? 'another task is selected' : turnStarted || !ctx.isIdle() ? 'a turn has started' : ctx.ui.getEditorText() !== resumed.text ? 'the editor changed' : undefined;
@@ -637,7 +637,9 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id === undefined || !session || ctx.mode !== 'tui') return;
     const owner = session, current = owner.current();
     const show = await prepareStartupTask(pi, ctx, owner, id);
-    // Give late startup output a second without blocking Pi's remaining discovery handlers.
+    // Give late startup output a moment without blocking Pi's remaining discovery handlers.
+    // A personal template is looked up once those are done: an extension can shadow it.
+    const wait = typeof run === 'object' && run.command === 'personal' ? 1000 : 250;
     setTimeout(() => {
       if (!current() || owner.view?.state.selectedId !== id) { owner.startCommand = undefined; return; }
       show?.();
@@ -667,7 +669,7 @@ export default function pinote(pi: ExtensionAPI): void {
         pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
         if (run.command === 'personal') owner.startCommandSent();
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
-    }, 1000).unref();
+    }, wait).unref();
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);

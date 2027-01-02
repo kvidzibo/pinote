@@ -378,7 +378,7 @@ value waits for the original value to return or a committed change to replace
 the job. This is a **current-field automation API, not a
 lossless audit hook**: intermediate values may never reach the script. A
 `PINOTE_NOTE_COMMAND` wrapper selecting another database delays events by up to
-a minute.
+a minute, and agents may read a task up to 10 seconds old.
 
 **Execution.**
 
