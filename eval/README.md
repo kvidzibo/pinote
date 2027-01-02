@@ -221,6 +221,11 @@ A call took 3.9 s and cost $0.02. The stops are short and say plainly what they 
 "eval". So this shows neither how the judge handles long conversations or vaguer warnings, nor how often a rare
 mistake happens.
 
+Also on 2027-01-02, all 34 made-up stops ran three times with the prompt for [worth knowing](../docs/electron.md#worth-knowing),
+accepted answers and open tasks of all tags, again with Opus 5.6 at low. There was no wrong `finished`. In the stops made for it, the judge told 12 of 12
+disclosures and nothing needless, and left 6 of 6 recommendations that weaken the task to the person. It dropped a follow-up twice
+because another project had a similar task; after a change to that rule, it kept it in 3 of 3 runs. The old prompt did not run beside it.
+
 ## Run
 
 ```sh
