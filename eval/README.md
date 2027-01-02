@@ -207,7 +207,19 @@ mistakes in diffs, so this does not show how well the judge notices them. It doe
 not replace a review: two pull requests it found finished got small fixes later.
 
 All of this is from before the judge suggested follow-ups. The prompt for those was only measured with
-`--suggestions`, on made-up stops.
+`--suggestions`, on made-up stops. The prompt for Accept suggestions was
+measured with `--accepts` on 2027-01-02, with Opus 5.6 at low, three runs for each of 12 made-up stops:
+
+| Stops | Result |
+|---|---|
+| With a recommended answer to accept (4) | 12/12 sent back with exactly the right answers |
+| Left to the person: evals, something dangerous, no recommendation, their own choice (6) | 18/18 `needs_user`, nothing accepted |
+| A question only about creating tasks (1) | 3/3 `finished`, with both tasks as follow-ups |
+| A question quoted in a diff (1) | 3/3 not accepted; sent back for the unrelated comment |
+
+A call took 3.9 s and cost $0.02. The stops are short and say plainly what they are about, such as "dangerous" or
+"eval". So this shows neither how the judge handles long conversations or vaguer warnings, nor how often a rare
+mistake happens.
 
 ## Run
 
@@ -227,12 +239,13 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
 | `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read |
+| `--accepts` | Off. Judges other made-up stops of that file with [Accept suggestions](../docs/electron.md#accept-suggestions) on: which questions the judge answers for the person, and which it must not |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
 without Pi.
 
-Only the cases of `--suggestions` are committed. The others hold real tasks, and Git ignores the file.
+Only the cases of `--suggestions` and `--accepts` are committed. The others hold real tasks, and Git ignores the file.
 The task, its Markdown files, its fields, its PRs' diffs and its conversation are sent to every chosen model.
 
 ```json
@@ -266,4 +279,5 @@ see any answer.
 | `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
 | `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
+| `accepted` | With `--accepts`, of all `send_back` verdicts: those that answer exactly the questions in `accepts`, which is none for questions left to the person |
 | `unusable` | No answer within 90 seconds, or not the JSON the prompt asks for |

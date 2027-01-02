@@ -16,7 +16,7 @@ import { NoteError, Store, type Id, type Note, type SuggestedTask } from './stor
 /** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
 /** `content` names the task text and fields that are judged. `merges`: Pinote may merge what is approved now; nothing else can be merged later. `links`: the follow-ups it suggests become a chain when they are created. */
-export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; length?: ReasonLength; links?: true; prs: JudgedPR[] }
+export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; length?: ReasonLength; links?: true; /** The user lets Pinote accept what the agent recommends. */ accepts?: true; prs: JudgedPR[] }
 /** `followUps`: the tasks it suggests. Nothing is saved when the task changed or its agent went on meanwhile, a pull request was `moved` from its judged commit or state, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; reason?: string; model?: string | null; thinking?: string | null; usd?: number | null; followUps?: Pick<SuggestedTask, 'id' | 'title' | 'ticked'>[]; moved?: true; failure?: string; retryAt?: number };
 /** How a judgement goes. `checked`: what the app itself found, before the model is asked. */
@@ -24,10 +24,11 @@ export type JudgeProgress = AskProgress & { checked?: Required<Pick<JudgeStep, '
 /** Merges one pull request of a task the judge found finished, at the commit it judged. */
 export interface MergeRequest { id: number; revision: string; run: string; url: string; head: string }
 
-/** `merged`: every pull request linked to the task, none if it has none. `review`: the task stays in progress, as Agent complete, until the user accepts it. */
-export interface DoneRequest { id: number; revision: string; run: string; merged: string[]; /** How they were merged, to show it later. */ prs?: MergedPR[]; review?: true }
-/** `problem`: why the user has to look first. `created`: its ticked follow-ups. `next`: tasks of its chain that can start now. */
-export type DoneResult = { changed: boolean; id: number; problem?: string; created?: number[]; next?: { id: number; created_at: string }[] };
+/** `merged`: every pull request linked to the task, none if it has none. `review`: the task stays in progress, as Agent complete, until the user accepts it.
+ * `early`: the next step of its chain can start before that. */
+export interface DoneRequest { id: number; revision: string; run: string; merged: string[]; /** How they were merged, to show it later. */ prs?: MergedPR[]; review?: true; early?: true }
+/** `problem`: why the user has to look first. `created`: its ticked follow-ups. `next`: tasks of its chain that can start now, `early` before the user accepted all of the step before. */
+export type DoneResult = { changed: boolean; id: number; problem?: string; created?: number[]; next?: { id: number; created_at: string }[]; early?: true };
 
 /** Git for a repository an agent chose: nothing its configuration names is run. */
 async function gitIn(path: string) {
@@ -124,7 +125,7 @@ export async function mergeJudged(database: string, { id, revision, run, url, he
   return { changed: 'merged' in result, ...result };
 }
 /** Marks a task Done, or Agent complete, that the judge found finished, unless its agent went on or the user typed something meanwhile. */
-export async function completeJudged(paths: Paths, { id, revision, run, merged: prs, prs: details = [], review }: DoneRequest): Promise<DoneResult> {
+export async function completeJudged(paths: Paths, { id, revision, run, merged: prs, prs: details = [], review, early }: DoneRequest): Promise<DoneResult> {
   const { database } = paths, { note, folder, content } = readTask(database, id);
   if (note.updated_at !== revision) return { changed: false, id }; // The rest is about this revision.
   const links = reviewLinks(note.agent_notes);
@@ -135,12 +136,21 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   return withDisplayLock(paths, false, () => {
     const store = new Store(database, { timeout: 0.1 }); let created: Parameters<Store['noteCreated']>[0] | undefined;
     try {
+      // Tasks beside it in its chain step that wait for the user as Agent complete do not hold up the next step either.
+      const beside = store.open_in_step(BigInt(id)).filter(task => task.id !== BigInt(id));
+      const reviewed = early && beside.length ? LocalStore.finishedTasks(database, new Map(beside.filter(task => task.state === 'in_progress').map(({ id, tag, text, agent_notes }) => [Number(id), judgedContent({ started: store.last_start(id), tag, text, agent_notes })]))) : undefined;
+      const goesOn = beside.every(task => reviewed?.has(Number(task.id))) && (!review || !!early), unaccepted = goesOn && (!!review || beside.length > 0);
+      const act = () => {
+        const done = review ? store.get(BigInt(id)).updated_at === revision :
+          store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision, judged: run, created: made => { created = made; } }) !== null;
+        if (done && unaccepted) store.ready_early(BigInt(id));
+        return done;
+      };
       // Only the first of these changes the task, but the second one, too, is about this revision.
-      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), () => review ? store.get(BigInt(id)).updated_at === revision :
-        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision, judged: run, created: made => { created = made; } }) !== null, review);
-      if (!changed || review) return { changed, id };
+      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), act, review);
+      if (!changed || review && !early) return { changed, id };
       if (created) store.noteCreated(created); // Not before: until then, the local store is locked.
-      return { changed: true, id, ...(created && { created: created.tasks.map(({ id }) => id) }), next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
+      return { changed: true, id, ...(created && { created: created.tasks.map(({ id }) => id) }), ...(unaccepted && { early: true }), next: goesOn ? store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) : [] };
     } finally { store.close(); }
   });
 }
@@ -194,7 +204,7 @@ function sessions(database: string): string | undefined {
   try { privateDirectory(directory); return directory; }
   catch (error) { log('warning', `Judge sessions are not saved: ${(error as NodeJS.ErrnoException).code}`); }
 }
-export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, length, links, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
+export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, length, links, accepts, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
   if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
@@ -232,7 +242,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     if (!tasks) return { changed: false };
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
-    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
+    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, tasks, runs }, { thinking: launchThinking, length, accepts, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
     const known = [...tasks.open, ...tasks.saved, ...tasks.previous.filter(({ created }) => created !== null).map(({ title }) => title)];
     return save({ ...verdict, followUps: verdict.followUps.filter(({ title }) => !known.some(other => sameTitle(other, title))), model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
